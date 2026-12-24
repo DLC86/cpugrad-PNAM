@@ -18,6 +18,8 @@
 
 #include "common.glsl"
 
+FORMAT_CONSTANT(7)
+
 layout(constant_id = 0) const uint IN = 1;
 layout(constant_id = 1) const uint OUT = 1;
 layout(constant_id = 2) const uint K = 1;
@@ -81,10 +83,10 @@ void main()
 		float x[IN];
 
 		for (uint o = 0; o < OUT_TILE; o++)
-			dOut[o] = arena[dOutBase + t * OUT + outStart + o];
+			dOut[o] = LoadAs(FORMAT(1), dOutBase + t * OUT + outStart + o);
 
 		for (uint i = 0; i < IN; i++)
-			x[i] = arena[inBase + (t + k * D) * IN + i];
+			x[i] = LoadAs(FORMAT(0), inBase + (t + k * D) * IN + i);
 
 		for (uint o = 0; o < OUT_TILE; o++)
 		{

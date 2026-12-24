@@ -57,7 +57,14 @@ namespace gpugrad
 
 		GpuTrainingContext* context = to.GetContext();
 
-		context->DispatchWrites({ context->RangeOf(to) }, "elementwise", { Channels, (uint32_t)op }, push, NumGroups(to.GetNumCols()), (uint32_t)context->GetNumWindows());
+		const uint32_t formats = PackFormats({ from.GetFormat(), to.GetFormat() });
+
+		std::vector<uint32_t> specialization = { Channels, (uint32_t)op };
+
+		if (formats != 0)
+			specialization.push_back(formats);
+
+		context->DispatchWrites({ context->RangeOf(to) }, formats ? "elementwise_h16" : "elementwise", specialization, push, NumGroups(to.GetNumCols()), (uint32_t)context->GetNumWindows());
 	}
 
 	template <int Channels>

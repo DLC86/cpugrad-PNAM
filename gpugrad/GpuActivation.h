@@ -83,7 +83,14 @@ namespace gpugrad
 
 			GpuTrainingContext* context = c.GetContext();
 
-			context->DispatchWrites({ context->RangeOf(c), context->RangeOf(tailTo) }, "activation", { Channels, (uint32_t)type, (uint32_t)mode, addTail, vec }, push, NumGroups(c.GetNumCols()),
+			const uint32_t formats = PackFormats({ a.GetFormat(), b.GetFormat(), c.GetFormat(), tailTo.GetFormat() });
+
+			std::vector<uint32_t> specialization = { Channels, (uint32_t)type, (uint32_t)mode, addTail, vec };
+
+			if (formats != 0)
+				specialization.push_back(formats);
+
+			context->DispatchWrites({ context->RangeOf(c), context->RangeOf(tailTo) }, formats ? "activation_h16" : "activation", specialization, push, NumGroups(c.GetNumCols()),
 				(uint32_t)context->GetNumWindows());
 		}
 

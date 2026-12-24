@@ -12,6 +12,8 @@
 
 #include "common.glsl"
 
+FORMAT_CONSTANT(10)
+
 layout(constant_id = 0) const uint IN = 1;
 layout(constant_id = 1) const uint OUT = 1;
 layout(constant_id = 2) const uint K = 1;
@@ -57,7 +59,7 @@ void main()
 	{
 		for (uint i = 0; i < IN; i += 4)
 		{
-			const vec4 v = ACCUMULATE ? Load4(dInBase + i) : vec4(0.0);
+			const vec4 v = ACCUMULATE ? Load4As(FORMAT(1), dInBase + i) : vec4(0.0);
 
 			grads[i] = v.x;
 			grads[i + 1] = v.y;
@@ -68,7 +70,7 @@ void main()
 	else
 	{
 		for (uint i = 0; i < IN; i++)
-			grads[i] = ACCUMULATE ? arena[dInBase + i] : 0.0;
+			grads[i] = ACCUMULATE ? LoadAs(FORMAT(1), dInBase + i) : 0.0;
 	}
 
 	for (uint k = 0; k < K; k++)
@@ -86,7 +88,7 @@ void main()
 		{
 			for (uint o = 0; o < OUT; o += 4)
 			{
-				const vec4 v = Load4(dOutBase + o);
+				const vec4 v = Load4As(FORMAT(0), dOutBase + o);
 
 				dOut[o] = v.x;
 				dOut[o + 1] = v.y;
@@ -97,7 +99,7 @@ void main()
 		else
 		{
 			for (uint o = 0; o < OUT; o++)
-				dOut[o] = arena[dOutBase + o];
+				dOut[o] = LoadAs(FORMAT(0), dOutBase + o);
 		}
 
 		for (uint i = 0; i < IN; i++)
@@ -135,7 +137,7 @@ void main()
 			{
 				for (uint i = 0; i < IN; i += 4)
 				{
-					const vec4 a = Load4(addBase + i);
+					const vec4 a = Load4As(FORMAT(2), addBase + i);
 
 					grads[i] += a.x;
 					grads[i + 1] += a.y;
@@ -146,7 +148,7 @@ void main()
 			else
 			{
 				for (uint i = 0; i < IN; i++)
-					grads[i] += arena[addBase + i];
+					grads[i] += LoadAs(FORMAT(2), addBase + i);
 			}
 		}
 	}
@@ -160,7 +162,7 @@ void main()
 		{
 			for (uint i = 0; i < IN; i += 4)
 			{
-				const vec4 a = Load4(actBase + i);
+				const vec4 a = Load4As(FORMAT(3), actBase + i);
 
 				grads[i] = (a.x < 0.0) ? (grads[i] * 0.01) : grads[i];
 				grads[i + 1] = (a.y < 0.0) ? (grads[i + 1] * 0.01) : grads[i + 1];
@@ -171,18 +173,18 @@ void main()
 		else
 		{
 			for (uint i = 0; i < IN; i++)
-				grads[i] = (arena[actBase + i] < 0.0) ? (grads[i] * 0.01) : grads[i];
+				grads[i] = (LoadAs(FORMAT(3), actBase + i) < 0.0) ? (grads[i] * 0.01) : grads[i];
 		}
 	}
 
 	if (VEC_IN)
 	{
 		for (uint i = 0; i < IN; i += 4)
-			Store4(dInBase + i, vec4(grads[i], grads[i + 1], grads[i + 2], grads[i + 3]));
+			Store4As(FORMAT(1), dInBase + i, vec4(grads[i], grads[i + 1], grads[i + 2], grads[i + 3]));
 	}
 	else
 	{
 		for (uint i = 0; i < IN; i++)
-			arena[dInBase + i] = grads[i];
+			StoreAs(FORMAT(1), dInBase + i, grads[i]);
 	}
 }

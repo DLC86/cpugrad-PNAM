@@ -36,6 +36,29 @@ namespace gpugrad
 		return true;
 	}
 
+	// How a span's numbers are stored (see common.glsl): a 16-bit span's offset is in 16-bit elements
+	enum class GpuFormat : uint32_t
+	{
+		F32 = 0,
+		F16 = 1,	// activations
+		BF16 = 2	// layer gradients
+	};
+
+	// The FORMATS specialization constant of a 16-bit kernel; 0 if every operand is fp32
+	inline uint32_t PackFormats(std::initializer_list<GpuFormat> formats)
+	{
+		uint32_t packed = 0;
+		uint32_t shift = 0;
+
+		for (GpuFormat format : formats)
+		{
+			packed |= (uint32_t)format << shift;
+			shift += 2;
+		}
+
+		return packed;
+	}
+
 	// A range of arena words, [begin, end). An empty range overlaps nothing.
 	struct GpuRange
 	{
@@ -59,11 +82,12 @@ namespace gpugrad
 		{
 		}
 
-		GpuSpan(GpuTrainingContext* context, uint32_t offset, size_t numCols, uint32_t windowStride) :
+		GpuSpan(GpuTrainingContext* context, uint32_t offset, size_t numCols, uint32_t windowStride, GpuFormat format = GpuFormat::F32) :
 			context(context),
 			offset(offset),
 			numCols(numCols),
-			windowStride(windowStride)
+			windowStride(windowStride),
+			format(format)
 		{
 		}
 
@@ -71,7 +95,7 @@ namespace gpugrad
 		{
 			assert((startCol + sliceCols) <= numCols);
 
-			return GpuSpan(context, offset + (uint32_t)(startCol * Channels), sliceCols, windowStride);
+			return GpuSpan(context, offset + (uint32_t)(startCol * Channels), sliceCols, windowStride, format);
 		}
 
 		GpuSpan Slice(size_t sliceCols) const
@@ -94,6 +118,11 @@ namespace gpugrad
 			return windowStride;
 		}
 
+		GpuFormat GetFormat() const
+		{
+			return format;
+		}
+
 		GpuTrainingContext* GetContext() const
 		{
 			return context;
@@ -107,5 +136,6 @@ namespace gpugrad
 		uint32_t offset = 0;
 		size_t numCols = 0;
 		uint32_t windowStride = 0;
+		GpuFormat format = GpuFormat::F32;
 	};
 }

@@ -8,6 +8,8 @@
 
 #include "common.glsl"
 
+FORMAT_CONSTANT(2)
+
 layout(constant_id = 0) const uint C = 1;
 layout(constant_id = 1) const uint OP = 0;	// 0 zero, 1 copy, 2 add, 3 scale, 4 copy with a zeroed front
 
@@ -44,17 +46,17 @@ void main()
 		if (OP == 0)
 			values[c] = 0.0;
 		else if (OP == 1)
-			values[c] = arena[srcBase + c];
+			values[c] = LoadAs(FORMAT(0), srcBase + c);
 		else if (OP == 2)
-			values[c] = arena[dstBase + c] + arena[srcBase + c];
+			values[c] = LoadAs(FORMAT(1), dstBase + c) + LoadAs(FORMAT(0), srcBase + c);
 		else if (OP == 3)
-			values[c] = arena[dstBase + c] * p.scale;
+			values[c] = LoadAs(FORMAT(1), dstBase + c) * p.scale;
 		else if (t < p.front)
 			values[c] = 0.0;
 		else
-			values[c] = arena[srcBase + c];
+			values[c] = LoadAs(FORMAT(0), srcBase + c);
 	}
 
 	for (uint c = 0; c < C; c++)
-		arena[dstBase + c] = values[c];
+		StoreAs(FORMAT(1), dstBase + c, values[c]);
 }

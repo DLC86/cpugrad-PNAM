@@ -92,7 +92,7 @@ if (GPUGRAD_BUILD)
 
 	set(GPUGRAD_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/gpugrad/shaders)
 	set(GPUGRAD_SPIRV_DIR ${CMAKE_CURRENT_BINARY_DIR}/gpugrad-spirv)
-	set(GPUGRAD_SHADERS activation conv_forward conv_input_grad conv_weight_grad elementwise fft_forward fft_inverse gather_windows mse_loss mrstft_frame mrstft_overlap_add reduce_partials)
+	set(GPUGRAD_SHADERS activation conv_forward conv_input_grad conv_weight_grad elementwise fft_forward fft_inverse gather_windows mse_loss waveform_loss mrstft_frame mrstft_overlap_add mrstft_spectra mrstft_norms mrstft_gradient reduce_partials)
 
 	file(MAKE_DIRECTORY ${GPUGRAD_SPIRV_DIR})
 
@@ -107,6 +107,20 @@ if (GPUGRAD_BUILD)
 			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -I ${GPUGRAD_SHADER_DIR} -o ${output} ${source}
 			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl ${GPUGRAD_SHADER_DIR}/fft.glsl
 			COMMENT "Compiling ${shader}.comp")
+
+		list(APPEND GPUGRAD_SPIRV ${output})
+	endforeach()
+
+	# 16-bit builds of the kernels that read or write activations and layer gradients (GpuTrainingContext::SetHalfMemory())
+	foreach(shader IN ITEMS activation conv_forward conv_input_grad conv_weight_grad elementwise)
+		set(source ${GPUGRAD_SHADER_DIR}/${shader}.comp)
+		set(output ${GPUGRAD_SPIRV_DIR}/${shader}_h16.spv.inc)
+
+		add_custom_command(
+			OUTPUT ${output}
+			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -DHALF -I ${GPUGRAD_SHADER_DIR} -o ${output} ${source}
+			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl
+			COMMENT "Compiling ${shader}.comp (16-bit)")
 
 		list(APPEND GPUGRAD_SPIRV ${output})
 	endforeach()

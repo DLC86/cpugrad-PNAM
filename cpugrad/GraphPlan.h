@@ -54,6 +54,18 @@ namespace cpugrad
 
 				backwardSteps.swap(steps);
 
+				for (const auto& node : graph.GetNodes())
+				{
+					if (node->FullPrecision)
+					{
+						for (Storage* storage : { node->Data, node->Gradient })
+						{
+							if (storage != nullptr)
+								storage->FullPrecision = true;
+						}
+					}
+				}
+
 				Allocate(context);
 			}
 
@@ -321,6 +333,7 @@ namespace cpugrad
 
 				outputNode->Gradient = NewStorage(outputNode);
 				outputNode->Gradient->External = true;
+				outputNode->Gradient->IsGradient = true;
 				outputNode->HasGradient = true;
 
 				for (auto op = executed.rbegin(); op != executed.rend(); ++op)
@@ -361,6 +374,7 @@ namespace cpugrad
 				else
 				{
 					node->Gradient = NewStorage(node);
+					node->Gradient->IsGradient = true;
 				}
 			}
 
@@ -464,7 +478,9 @@ namespace cpugrad
 
 			Ref NewTemporary(const Node* node, size_t numCols)
 			{
-				return { NewStorage(node->NumChannels * numCols), node, 0, numCols };
+				Ref temporary{ NewStorage(node->NumChannels * numCols), node, 0, numCols };
+				temporary.Storage->IsGradient = true;	// only gradients have temporaries
+				return temporary;
 			}
 
 			// Whether the output's gradient isn't needed any more after this, so the input's can replace it. (If it's a sum's,
@@ -590,6 +606,16 @@ namespace cpugrad
 				}
 
 				numReused = buffers.size();
+
+				// A backend with other number formats (GPU): a value and a gradient may share a buffer, each in its own
+				for (auto& storage : storages)
+				{
+					if constexpr (requires(Memory& memory) { Traits::SetFormat(memory, true); })
+					{
+						if (!storage->External && !storage->FullPrecision && (storage->FirstStep != SIZE_MAX))
+							Traits::SetFormat(storage->Memory, storage->IsGradient);
+					}
+				}
 			}
 
 			const size_t numInputCols;

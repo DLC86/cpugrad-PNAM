@@ -23,6 +23,7 @@ namespace cpugrad
 			gpugrad::GpuTrainingContext* Context = nullptr;
 			uint32_t Offset = 0;
 			uint32_t Stride = 0;
+			gpugrad::GpuFormat Format = gpugrad::GpuFormat::F32;
 		};
 
 		static constexpr bool HasFusedKernels = true;
@@ -35,19 +36,30 @@ namespace cpugrad
 		// The same memory for something smaller
 		static Memory Resize(const Memory& memory, size_t size)
 		{
-			return { memory.Context, memory.Offset, (uint32_t)size };
+			return { memory.Context, memory.Offset, (uint32_t)size, memory.Format };
+		}
+
+		// The graph's own memory, in 16 bits if the context says so (the caller's stays fp32). It takes half of the
+		// words allocated for it: less to move, not less memory.
+		static void SetFormat(Memory& memory, bool gradient)
+		{
+			if (!memory.Context->HasHalfMemory())
+				return;
+
+			memory.Offset *= 2;
+			memory.Format = gradient ? gpugrad::GpuFormat::BF16 : gpugrad::GpuFormat::F16;
 		}
 
 		template <int Channels>
 		static Memory GetMemory(const gpugrad::GpuSpan<Channels>& span)
 		{
-			return { span.GetContext(), span.GetOffset(), span.GetWindowStride() };
+			return { span.GetContext(), span.GetOffset(), span.GetWindowStride(), span.GetFormat() };
 		}
 
 		template <int Channels>
 		static gpugrad::GpuSpan<Channels> MakeBuffer(const Memory& memory, size_t startCol, size_t numCols)
 		{
-			return gpugrad::GpuSpan<Channels>(memory.Context, memory.Offset + (uint32_t)(startCol * Channels), numCols, memory.Stride);
+			return gpugrad::GpuSpan<Channels>(memory.Context, memory.Offset + (uint32_t)(startCol * Channels), numCols, memory.Stride, memory.Format);
 		}
 	};
 
@@ -123,7 +135,7 @@ namespace cpugrad
 			{
 				const auto span = input.template Get<In>();
 
-				return { (uint32_t)In, span.GetOffset(), span.GetWindowStride(), module.GetParameters().offset, DoBias };
+				return { (uint32_t)In, span.GetOffset(), span.GetWindowStride(), module.GetParameters().offset, DoBias, span.GetFormat() };
 			}
 
 		private:

@@ -30,6 +30,8 @@ namespace cpugrad
 		size_t Size = 0;				// in numbers (on the GPU, per window)
 		typename GraphTraits<Backend>::Memory Memory{};	// set by the plan
 		bool External = false;			// the caller's: the model's input, output and output gradient
+		bool IsGradient = false;
+		bool FullPrecision = false;		// a node's, so fp32 even with half memory
 
 		// The steps that use it
 		size_t FirstStep = SIZE_MAX;

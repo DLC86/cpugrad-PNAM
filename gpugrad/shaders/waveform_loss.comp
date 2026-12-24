@@ -1,0 +1,56 @@
+#version 460
+
+// SPDX-License-Identifier: MIT
+
+// Like mse_loss, plus the same error through a pre-emphasis filter with its own weight (ESR objectives):
+//   h[t] = e[t] - pre * e[t-1], for t >= 1
+//   dOut[t] = scale * e[t] + emphScale * (h[t] - pre * h[t+1])
+
+#include "common.glsl"
+
+layout(push_constant) uniform Push
+{
+	uint offsets;
+	uint outOffset;
+	uint outStride;
+	uint dOutOffset;
+	uint dOutStride;
+	uint numCols;
+	uint targetShift;
+	uint numActive;
+	float scale;
+	float emphScale;
+	float pre;
+} p;
+
+float Error(uint window, uint targetBase, uint t)
+{
+	return arena[p.outOffset + window * p.outStride + t] - data[targetBase + t];
+}
+
+void main()
+{
+	const uint t = gl_GlobalInvocationID.x;
+	const uint window = gl_WorkGroupID.y;
+
+	if (t >= p.numCols)
+		return;
+
+	float gradient = 0.0;
+
+	if (window < p.numActive)
+	{
+		const uint targetBase = arenaWords[p.offsets + window] + p.targetShift;
+		const float error = Error(window, targetBase, t);
+
+		gradient = error * p.scale;
+
+		if (t >= 1)
+			gradient += (error - p.pre * Error(window, targetBase, t - 1)) * p.emphScale;
+
+		if ((t + 1) < p.numCols)
+			gradient -= p.pre * (Error(window, targetBase, t + 1) - p.pre * error) * p.emphScale;
+	}
+
+	arena[p.dOutOffset + window * p.dOutStride + t] = gradient;
+}

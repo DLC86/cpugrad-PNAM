@@ -1,0 +1,100 @@
+#version 460
+
+// SPDX-License-Identifier: MIT
+// MR-STFT with spectral convergence (auraloss / NAM): its norms are over the whole batch, so the frame kernel is split
+// in three. This one: each frame's gradient, log magnitude and spectral convergence, back to samples.
+#define LOCAL_SIZE 256
+
+#include "common.glsl"
+
+layout(constant_id = 0) const uint N = 2048;
+layout(constant_id = 1) const uint TABLE_N = 2048;
+layout(constant_id = 2) const uint WIN = 1200;
+layout(constant_id = 3) const uint HOP = 240;
+
+const uint M = N / 2;
+const uint PAD = N / 2;
+const uint FRAME_OFFSET = (N - WIN) / 2;
+
+layout(push_constant) uniform Push
+{
+	uint frames, numFrames, twiddles, hann;
+	uint target, spectrum, norms;
+	float logScale;		// as mrstft_frame's
+	float floorPower;
+	float scale;		// as mrstft_frame's
+	float convergenceScale;	// sc weight * (N / 2) * batch (the norms are over the batch, scale divides by it)
+} p;
+
+uint twiddleTable = p.twiddles;
+
+#include "fft.glsl"
+
+void main()
+{
+	const uint frame = gl_WorkGroupID.x;
+	const uint window = gl_WorkGroupID.y;
+	const uint lane = gl_LocalInvocationIndex;
+
+	const uint bins = (window * p.numFrames + frame) * (M + 1) * 2;
+	const float eps = 1e-8;
+
+	const float normProduct = arena[p.norms] * arena[p.norms + 1];
+	const float convergence = (arena[p.norms] > 0.0) ? p.convergenceScale / normProduct : 0.0;
+
+	for (uint k = lane; k <= M; k += LOCAL_SIZE)
+	{
+		const vec2 t = vec2(arena[p.target + bins + 2 * k], arena[p.target + bins + 2 * k + 1]);
+		const vec2 x = vec2(arena[p.spectrum + bins + 2 * k], arena[p.spectrum + bins + 2 * k + 1]);
+
+		const float outputPower = dot(x, x);
+		const float outputMag = sqrt(max(outputPower, eps));
+		const float targetMag = sqrt(max(dot(t, t), eps));
+		const float invOutputMag = 1.0 / outputMag;
+
+		const float clampedPower = max(outputPower, eps);
+		const float floorScale = clampedPower / (clampedPower + p.floorPower);
+
+		const float magDiff = outputMag - targetMag;
+		const float sign = (magDiff > 0.0) ? 1.0 : ((magDiff < 0.0) ? -1.0 : 0.0);
+
+		const float dLossDMag = (outputPower >= eps) ? (p.logScale * sign * invOutputMag * floorScale + convergence * magDiff) : 0.0;
+
+		vec2 gradient = (dLossDMag * invOutputMag) * x;
+
+		if ((k == 0) || (k == M))
+			gradient.x *= 2.0;
+
+		fftB[k] = gradient;
+	}
+
+	barrier();
+
+	// Inverse real FFT (see fft_inverse.comp): the bins to fftA, conjugated, then a forward complex FFT
+	for (uint k = lane; k < M; k += LOCAL_SIZE)
+	{
+		const vec2 xk = (k == 0) ? vec2(fftB[0].x, 0.0) : fftB[k];
+		const vec2 xm = (k == 0) ? vec2(fftB[M].x, 0.0) : fftB[M - k];
+		const vec2 xc = vec2(xm.x, -xm.y);
+
+		const vec2 w = Twiddle(k * (TABLE_N / N));
+		const vec2 o = ComplexMul(vec2(w.x, -w.y), xk - xc);
+		const vec2 z = (xk + xc) + vec2(-o.y, o.x);
+
+		fftA[k] = vec2(z.x, -z.y);
+	}
+
+	ComplexFft();
+
+	// The window part of the frame's gradient, windowed and scaled
+	const uint gradientBase = p.frames + (window * p.numFrames + frame) * WIN;
+
+	for (uint j = lane; j < WIN; j += LOCAL_SIZE)
+	{
+		const uint i = FRAME_OFFSET + j;
+		const vec2 z = fftA[i / 2];
+		const float value = ((i & 1) == 0) ? z.x : -z.y;
+
+		arena[gradientBase + j] = value * arena[p.hann + j] * p.scale;
+	}
+}

@@ -90,6 +90,7 @@ namespace gpugrad
 		uint32_t stride = 0;
 		uint32_t weights = 0;
 		bool doBias = false;
+		GpuFormat format = GpuFormat::F32;
 	};
 
 	// An activation the convolution kernels can apply themselves (ACTIVATION in conv_forward.comp and
@@ -139,8 +140,14 @@ namespace gpugrad
 		const bool uniformWeights = context->BindUniformWeights(weights.offset, ConvNumWeights(InChannels, OutChannels, kernelSize, doBias),
 			mix.weights, (mix.channels > 0) ? ConvNumWeights((int)mix.channels, OutChannels, 1, mix.doBias) : 0);
 
-		context->DispatchWrites({ context->RangeOf(output), context->RangeOf(tailTo) }, "conv_forward",
-			{ InChannels, OutChannels, (uint32_t)kernelSize, (uint32_t)dilation, doBias, accumulate, add, mix.channels, mix.doBias, (uint32_t)activation, tail, vecIn, vecOut, uniformWeights },
+		const uint32_t formats = PackFormats({ input.GetFormat(), output.GetFormat(), addend.GetFormat(), mix.format, tailTo.GetFormat() });
+
+		std::vector<uint32_t> specialization = { InChannels, OutChannels, (uint32_t)kernelSize, (uint32_t)dilation, doBias, accumulate, add, mix.channels, mix.doBias, (uint32_t)activation, tail, vecIn, vecOut, uniformWeights };
+
+		if (formats != 0)
+			specialization.push_back(formats);
+
+		context->DispatchWrites({ context->RangeOf(output), context->RangeOf(tailTo) }, formats ? "conv_forward_h16" : "conv_forward", specialization,
 			push, NumGroups(output.GetNumCols()), (uint32_t)context->GetNumWindows());
 	}
 
@@ -174,8 +181,14 @@ namespace gpugrad
 
 		const bool uniformWeights = context->BindUniformWeights(weights.offset, ConvNumWeights(InChannels, OutChannels, kernelSize, false));
 
-		context->DispatchWrites({ context->RangeOf(dInput) }, "conv_input_grad",
-			{ InChannels, OutChannels, (uint32_t)kernelSize, (uint32_t)dilation, accumulate, add, (uint32_t)activation, vecIn, vecOut, uniformWeights }, push,
+		const uint32_t formats = PackFormats({ dOutput.GetFormat(), dInput.GetFormat(), dAddend.GetFormat(), activationOutput.GetFormat() });
+
+		std::vector<uint32_t> specialization = { InChannels, OutChannels, (uint32_t)kernelSize, (uint32_t)dilation, accumulate, add, (uint32_t)activation, vecIn, vecOut, uniformWeights };
+
+		if (formats != 0)
+			specialization.push_back(formats);
+
+		context->DispatchWrites({ context->RangeOf(dInput) }, formats ? "conv_input_grad_h16" : "conv_input_grad", specialization, push,
 			NumGroups(dInput.GetNumCols()), (uint32_t)context->GetNumWindows());
 	}
 
@@ -204,7 +217,14 @@ namespace gpugrad
 		} sumPush = { input.GetOffset(), input.GetWindowStride(), dOutput.GetOffset(), dOutput.GetWindowStride(), (uint32_t)dOutput.GetNumCols(),
 			partials, numChunks };
 
-		context->DispatchWeightGradient({ context->RangeOf(input), context->RangeOf(dOutput) }, "conv_weight_grad", { InChannels, OutChannels, (uint32_t)kernelSize, (uint32_t)dilation, doBias, samplesPerThread, outTile },
+		const uint32_t formats = PackFormats({ input.GetFormat(), dOutput.GetFormat() });
+
+		std::vector<uint32_t> specialization = { InChannels, OutChannels, (uint32_t)kernelSize, (uint32_t)dilation, doBias, samplesPerThread, outTile };
+
+		if (formats != 0)
+			specialization.push_back(formats);
+
+		context->DispatchWeightGradient({ context->RangeOf(input), context->RangeOf(dOutput) }, formats ? "conv_weight_grad_h16" : "conv_weight_grad", specialization,
 			sumPush, numChunks, numWindows, (uint32_t)kernelSize * numTiles);
 	}
 

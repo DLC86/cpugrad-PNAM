@@ -53,8 +53,9 @@ namespace gpugrad
 		// discreteOrAppleOnly: throw if there's no discrete GPU or Apple GPU, rather than using another device (such as
 		// a PC's integrated GPU, which shares the CPU's memory bandwidth and so trains no faster than it). Apple's GPUs
 		// are integrated too, but have much more memory bandwidth than the CPU cores can use.
-		explicit GpuDevice(bool enableValidation = false, bool discreteOrAppleOnly = false)
+		explicit GpuDevice(bool enableValidation = false, bool discreteOrAppleOnly = false, int index = -1)
 		{
+			requestedIndex = index;
 			LoadVulkan();
 
 			VkApplicationInfo appInfo{ VK_STRUCTURE_TYPE_APPLICATION_INFO };
@@ -125,6 +126,7 @@ namespace gpugrad
 
 		// Whether the driver is RADV, Mesa's for AMD GPUs (the usual one on Linux)
 		bool IsRadv() const { return isRadv; }
+		bool HasStorage16() const { return hasStorage16; }
 
 		// Whether a memory type has all these properties
 		bool HasMemoryType(VkMemoryPropertyFlags properties) const
@@ -213,16 +215,29 @@ namespace gpugrad
 
 		void SubmitAndWait(VkCommandBuffer commandBuffer)
 		{
+			SubmitNoWait(commandBuffer);
+			Wait();
+		}
+
+		// One submit in flight at a time: Wait() for it before the next
+		void SubmitNoWait(VkCommandBuffer commandBuffer)
+		{
 			VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
 			submitInfo.commandBufferCount = 1;
 			submitInfo.pCommandBuffers = &commandBuffer;
 
 			GPU_CHECK(vkQueueSubmit(queue, 1, &submitInfo, fence));
+		}
+
+		void Wait()
+		{
 			GPU_CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
 			GPU_CHECK(vkResetFences(device, 1, &fence));
 		}
 
 	private:
+		bool hasStorage16 = false;
+		int requestedIndex = -1;
 		// Destroys what exists (all of it, or what a failed constructor made)
 		void Destroy()
 		{
@@ -303,6 +318,18 @@ namespace gpugrad
 			{
 				if (rank(candidate) > rank(physicalDevice))
 					physicalDevice = candidate;
+			}
+
+			// The index-th device, best first (for programs that use more than one)
+			if (requestedIndex >= 0)
+			{
+				std::vector<VkPhysicalDevice> sorted = devices;
+				std::stable_sort(sorted.begin(), sorted.end(), [&](VkPhysicalDevice a, VkPhysicalDevice b) { return rank(a) > rank(b); });
+
+				if ((size_t)requestedIndex >= sorted.size())
+					throw std::runtime_error("No Vulkan device with that index");
+
+				physicalDevice = sorted[requestedIndex];
 			}
 
 			if (discreteOrAppleOnly && (rank(physicalDevice) == 0))
@@ -433,7 +460,18 @@ namespace gpugrad
 			queueInfo.queueCount = 1;
 			queueInfo.pQueuePriorities = &priority;
 
+			// 16-bit storage buffer access, for the 16-bit kernels, where the device has it
+			VkPhysicalDevice16BitStorageFeatures storage16{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES };
+			VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+			features.pNext = &storage16;
+			vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
+			hasStorage16 = storage16.storageBuffer16BitAccess == VK_TRUE;
+
+			VkPhysicalDevice16BitStorageFeatures enable16{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES };
+			enable16.storageBuffer16BitAccess = storage16.storageBuffer16BitAccess;
+
 			VkDeviceCreateInfo deviceInfo{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
+			deviceInfo.pNext = &enable16;
 			deviceInfo.queueCreateInfoCount = 1;
 			deviceInfo.pQueueCreateInfos = &queueInfo;
 

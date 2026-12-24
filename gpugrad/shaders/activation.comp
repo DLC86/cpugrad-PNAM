@@ -11,6 +11,8 @@
 
 #include "common.glsl"
 
+FORMAT_CONSTANT(5)
+
 layout(constant_id = 0) const uint C = 1;
 layout(constant_id = 1) const uint TYPE = 0;	// cpugrad::ActivationType: 0 LeakyReLU, 1 FastTanh
 layout(constant_id = 2) const uint MODE = 0;	// 0 forward, 1 backward, 2 backward from output
@@ -83,7 +85,7 @@ void main()
 	{
 		for (uint c = 0; c < C; c += 4)
 		{
-			const vec4 a = Load4(aBase + c);
+			const vec4 a = Load4As(FORMAT(0), aBase + c);
 
 			aValues[c] = a.x;
 			aValues[c + 1] = a.y;
@@ -92,7 +94,7 @@ void main()
 
 			if (MODE != 0)
 			{
-				const vec4 b = Load4(bBase + c);
+				const vec4 b = Load4As(FORMAT(1), bBase + c);
 
 				bValues[c] = b.x;
 				bValues[c + 1] = b.y;
@@ -105,10 +107,10 @@ void main()
 	{
 		for (uint c = 0; c < C; c++)
 		{
-			aValues[c] = arena[aBase + c];
+			aValues[c] = LoadAs(FORMAT(0), aBase + c);
 
 			if (MODE != 0)
-				bValues[c] = arena[bBase + c];
+				bValues[c] = LoadAs(FORMAT(1), bBase + c);
 		}
 	}
 
@@ -150,7 +152,7 @@ void main()
 		{
 			for (uint c = 0; c < C; c += 4)
 			{
-				const vec4 v = Load4(tailBase + c);
+				const vec4 v = Load4As(FORMAT(3), tailBase + c);
 
 				tail[c] = v.x + results[c];
 				tail[c + 1] = v.y + results[c + 1];
@@ -160,12 +162,12 @@ void main()
 		}
 
 		for (uint c = 0; c < C; c += 4)
-			Store4(cBase + c, vec4(results[c], results[c + 1], results[c + 2], results[c + 3]));
+			Store4As(FORMAT(2), cBase + c, vec4(results[c], results[c + 1], results[c + 2], results[c + 3]));
 
 		if (inTail)
 		{
 			for (uint c = 0; c < C; c += 4)
-				Store4(tailBase + c, vec4(tail[c], tail[c + 1], tail[c + 2], tail[c + 3]));
+				Store4As(FORMAT(3), tailBase + c, vec4(tail[c], tail[c + 1], tail[c + 2], tail[c + 3]));
 		}
 	}
 	else
@@ -173,16 +175,16 @@ void main()
 		if (inTail)
 		{
 			for (uint c = 0; c < C; c++)
-				tail[c] = arena[tailBase + c] + results[c];
+				tail[c] = LoadAs(FORMAT(3), tailBase + c) + results[c];
 		}
 
 		for (uint c = 0; c < C; c++)
-			arena[cBase + c] = results[c];
+			StoreAs(FORMAT(2), cBase + c, results[c]);
 
 		if (inTail)
 		{
 			for (uint c = 0; c < C; c++)
-				arena[tailBase + c] = tail[c];
+				StoreAs(FORMAT(3), tailBase + c, tail[c]);
 		}
 	}
 }

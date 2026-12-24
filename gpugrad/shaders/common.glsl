@@ -5,6 +5,10 @@
 // constants. A span's element (window, col, channel) is at offset + window * windowStride + col * channels + channel.
 // Kernels that work per sample run one thread per column, with gl_WorkGroupID.y = window.
 
+#ifdef HALF
+#extension GL_EXT_shader_16bit_storage : require
+#endif
+
 #define GROUP_SIZE 64
 #define MAX_SUBGROUPS 8			// GROUP_SIZE / the smallest supported subgroup size (8)
 
@@ -36,6 +40,80 @@ void Store4(uint offset, vec4 value)
 {
 	arena4[offset >> 2] = value;
 }
+
+// Operands of the kernels that read or write activations and layer gradients. In their 16-bit builds (HALF, names
+// ending in _h16) each operand has a format, 2 bits of FORMATS: 0 fp32, 1 fp16 (activations), 2 bf16 (gradients, whose
+// values are too small for fp16). The offsets of a 16-bit operand are in 16-bit elements. Otherwise they're just the
+// plain accesses.
+#ifdef HALF
+layout(std430, binding = 0) buffer ArenaF16 { float16_t f16Arena[]; };
+layout(std430, binding = 0) buffer ArenaF16x4 { f16vec4 f16Arena4[]; };
+layout(std430, binding = 0) buffer ArenaU16 { uint16_t u16Arena[]; };
+layout(std430, binding = 0) buffer ArenaU16x4 { u16vec4 u16Arena4[]; };
+
+float FromBf16(uint bits) { return uintBitsToFloat(bits << 16); }
+
+uint ToBf16(float value)	// round to nearest, ties to even
+{
+	const uint bits = floatBitsToUint(value);
+
+	return (bits + 0x7fffu + ((bits >> 16) & 1u)) >> 16;
+}
+
+float LoadAs(uint format, uint offset)
+{
+	if (format == 1)
+		return float(f16Arena[offset]);
+
+	if (format == 2)
+		return FromBf16(uint(u16Arena[offset]));
+
+	return arena[offset];
+}
+
+void StoreAs(uint format, uint offset, float value)
+{
+	if (format == 1)
+		f16Arena[offset] = float16_t(value);
+	else if (format == 2)
+		u16Arena[offset] = uint16_t(ToBf16(value));
+	else
+		arena[offset] = value;
+}
+
+vec4 Load4As(uint format, uint offset)
+{
+	if (format == 1)
+		return vec4(f16Arena4[offset >> 2]);
+
+	if (format == 2)
+	{
+		const uvec4 bits = uvec4(u16Arena4[offset >> 2]);
+
+		return vec4(FromBf16(bits.x), FromBf16(bits.y), FromBf16(bits.z), FromBf16(bits.w));
+	}
+
+	return arena4[offset >> 2];
+}
+
+void Store4As(uint format, uint offset, vec4 value)
+{
+	if (format == 1)
+		f16Arena4[offset >> 2] = f16vec4(value);
+	else if (format == 2)
+		u16Arena4[offset >> 2] = u16vec4(uvec4(ToBf16(value.x), ToBf16(value.y), ToBf16(value.z), ToBf16(value.w)));
+	else
+		arena4[offset >> 2] = value;
+}
+#define FORMAT_CONSTANT(id) layout(constant_id = id) const uint FORMATS = 0;
+#define FORMAT(i) ((FORMATS >> (2 * (i))) & 3u)
+#else
+#define LoadAs(format, offset) arena[offset]
+#define StoreAs(format, offset, value) arena[offset] = (value)
+#define Load4As(format, offset) Load4(offset)
+#define Store4As(format, offset, value) Store4(offset, value)
+#define FORMAT_CONSTANT(id)
+#endif
 
 // The arena's memory read-only and not aliased: for memory a kernel reads but doesn't write (such as weights and
 // tables), so the compiler can treat those reads as constant for the kernel and needn't keep them in order with its

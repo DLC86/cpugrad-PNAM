@@ -1,0 +1,39 @@
+#version 460
+
+// SPDX-License-Identifier: MIT
+// MR-STFT with spectral convergence (auraloss / NAM): its norms are over the whole batch, so the frame kernel is split
+// in three. This one: one resolution's two norms, from every frame's partial sums (in a fixed order).
+#define LOCAL_SIZE 256
+
+#include "common.glsl"
+
+layout(push_constant) uniform Push
+{
+	uint partials, count, norms;
+} p;
+
+shared vec2 sums[LOCAL_SIZE];
+
+void main()
+{
+	const uint lane = gl_LocalInvocationIndex;
+	vec2 sum = vec2(0.0);
+
+	for (uint i = lane; i < p.count; i += LOCAL_SIZE)
+		sum += vec2(arena[p.partials + 2 * i], arena[p.partials + 2 * i + 1]);
+
+	sums[lane] = sum;
+
+	barrier();
+
+	if (lane == 0)
+	{
+		vec2 total = vec2(0.0);
+
+		for (uint i = 0; i < LOCAL_SIZE; i++)
+			total += sums[i];
+
+		arena[p.norms] = sqrt(total.x);
+		arena[p.norms + 1] = sqrt(total.y);
+	}
+}

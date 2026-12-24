@@ -106,6 +106,10 @@ namespace gpugrad
 
 			device.FreeCommandBuffer(commandBuffer);
 
+			for (size_t i = 0; i < slots.size(); i++)
+				if ((i != currentSlot) && (slots[i].commandBuffer != VK_NULL_HANDLE))
+					device.FreeCommandBuffer(slots[i].commandBuffer);
+
 			if (queryPool != VK_NULL_HANDLE)
 				vkDestroyQueryPool(vkDevice, queryPool, nullptr);
 
@@ -139,7 +143,27 @@ namespace gpugrad
 			if (span.GetNumCols() == 0)
 				return {};
 
-			return { span.GetOffset(), span.GetOffset() + (uint32_t)((numWindows - 1) * span.GetWindowStride() + span.GetNumCols() * Channels) };
+			const uint32_t extent = (uint32_t)((numWindows - 1) * span.GetWindowStride() + span.GetNumCols() * Channels);
+
+			if (span.GetFormat() != GpuFormat::F32)	// 16-bit elements: two a word
+				return { span.GetOffset() / 2, (span.GetOffset() + extent + 1) / 2 };
+
+			return { span.GetOffset(), span.GetOffset() + extent };
+		}
+
+		// Activations and layer gradients of a graph in fp16 and bf16. Set before the graph is planned. Throws if the device
+		// has no 16-bit storage.
+		void SetHalfMemory(bool half)
+		{
+			if (half && !device.HasStorage16())
+				throw std::runtime_error("This GPU has no 16-bit storage buffer access");
+
+			halfMemory = half;
+		}
+
+		bool HasHalfMemory() const
+		{
+			return halfMemory;
 		}
 
 		// A barrier after every kernel, as before weight-gradient kernels skipped theirs: for checking whether a wrong
@@ -157,6 +181,8 @@ namespace gpugrad
 
 			// What was recorded reads them the other way
 			recording = Recording::None;
+			for (Slot& slot : slots)
+				slot.recording = Recording::None;
 		}
 
 		GpuArena& GetBufferArena()
@@ -266,6 +292,8 @@ namespace gpugrad
 
 			// Changing the descriptor set invalidates what was recorded
 			recording = Recording::None;
+			for (Slot& slot : slots)
+				slot.recording = Recording::None;
 		}
 
 		// count floats into the data buffer at offset (in floats)
@@ -467,6 +495,63 @@ namespace gpugrad
 			EndDispatch(shader, false);
 		}
 
+		// Submit() and Resubmit() without waiting: Finish() waits and returns the GPU time
+		void SubmitStart()
+		{
+			if (!pendingReduces.empty())
+				RecordGradientReduce();
+
+			if (queryPool != VK_NULL_HANDLE)
+				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool, 1);
+
+			GPU_CHECK(vkEndCommandBuffer(commandBuffer));
+
+			recording = (recording == Recording::WithParameterUpload) ? Recording::ReusableWithParameterUpload : Recording::Reusable;
+
+			device.SubmitNoWait(commandBuffer);
+		}
+
+		void ResubmitStart()
+		{
+			if (!CanResubmit())
+				throw std::logic_error("GPU commands resubmitted without a reusable recording");
+
+			parametersChanged = false;
+
+			device.SubmitNoWait(commandBuffer);
+		}
+
+		double Finish()
+		{
+			device.Wait();
+
+			return ReadTimestamps();
+		}
+
+		// Records copying numWords words of the arena at offset to the host copy (read them with GetHostWords() after
+		// the submit)
+		void RecordDownload(uint32_t offset, size_t numWords)
+		{
+			FlushDeferredBarrier();
+
+			Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+			VkBufferCopy region{ offset * sizeof(float), offset * sizeof(float), numWords * sizeof(uint32_t) };
+
+			vkCmdCopyBuffer(commandBuffer, memory.buffer, staging.buffer, 1, &region);
+
+			VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+			barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+
+			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+		}
+
+		void GetHostWords(uint32_t offset, void* words, size_t numWords)
+		{
+			std::memcpy(words, HostMemory() + offset, numWords * sizeof(uint32_t));
+		}
+
 		// Records copying numWords words to the arena at offset (through the host copy), for the kernels after it
 		void RecordUpload(uint32_t offset, const void* words, size_t numWords)
 		{
@@ -558,6 +643,26 @@ namespace gpugrad
 			device.SubmitAndWait(commandBuffer);
 
 			return ReadTimestamps();
+		}
+
+		// Several recordings can be kept, each in its own slot: what Begin(), Submit() and Resubmit() then work on. A
+		// slot that was never used has nothing to resubmit.
+		void SelectRecording(size_t slot)
+		{
+			if (slot == currentSlot)
+				return;
+
+			if (slots.size() <= std::max(slot, currentSlot))
+				slots.resize(std::max(slot, currentSlot) + 1);
+
+			slots[currentSlot] = { commandBuffer, recording };
+
+			if (slots[slot].commandBuffer == VK_NULL_HANDLE)
+				slots[slot] = { device.AllocateCommandBuffer(), Recording::None };
+
+			commandBuffer = slots[slot].commandBuffer;
+			recording = slots[slot].recording;
+			currentSlot = slot;
 		}
 
 		// Sets numWords words of the arena's host copy at offset: for a recorded upload (RecordUpload()) to copy when
@@ -836,6 +941,15 @@ namespace gpugrad
 		};
 
 		Recording recording = Recording::None;
+
+		struct Slot
+		{
+			VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+			Recording recording = Recording::None;
+		};
+
+		std::vector<Slot> slots;		// the recordings not current (see SelectRecording())
+		size_t currentSlot = 0;
 		std::vector<GradientBlock> gradientBlocks;
 
 		GpuArena arena;
@@ -861,6 +975,7 @@ namespace gpugrad
 		bool barrierPending = false;
 		bool fullBarriers = false;
 		bool uniformWeights = false;
+		bool halfMemory = false;
 
 		struct GradientReduce
 		{

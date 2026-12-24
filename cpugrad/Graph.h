@@ -53,6 +53,7 @@ namespace cpugrad
 			size_t ReceptiveField = 0;				// the columns lost since the model's input
 			GraphOpT<Backend>* Producer = nullptr;	// null for the model's input
 			std::string Name;
+			bool FullPrecision = false;		// kept in fp32 by a backend that stores in 16 bits (set when building)
 
 			// The rest is set when the graph is compiled
 			bool Live = false;				// the output depends on it
@@ -266,6 +267,7 @@ namespace cpugrad
 			}
 
 			Node* GetInput() const { return input; }
+			const std::vector<std::unique_ptr<Node>>& GetNodes() const { return nodes; }
 			Node* GetOutput() const { return output; }
 			const std::vector<std::unique_ptr<Op>>& GetOps() const { return ops; }
 

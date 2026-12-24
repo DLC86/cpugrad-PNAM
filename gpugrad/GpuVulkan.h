@@ -53,6 +53,7 @@
 	X(vkCreateDescriptorPool) \
 	X(vkCreateDescriptorSetLayout) \
 	X(vkCreateDevice) \
+	X(vkGetPhysicalDeviceFeatures2) \
 	X(vkCreateFence) \
 	X(vkCreateInstance) \
 	X(vkCreatePipelineLayout) \

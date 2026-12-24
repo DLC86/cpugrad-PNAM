@@ -22,6 +22,26 @@ namespace gpugrad
 
 	namespace spirv
 	{
+		inline constexpr uint32_t activation_h16[] = {
+#include "activation_h16.spv.inc"
+		};
+
+		inline constexpr uint32_t conv_forward_h16[] = {
+#include "conv_forward_h16.spv.inc"
+		};
+
+		inline constexpr uint32_t conv_input_grad_h16[] = {
+#include "conv_input_grad_h16.spv.inc"
+		};
+
+		inline constexpr uint32_t conv_weight_grad_h16[] = {
+#include "conv_weight_grad_h16.spv.inc"
+		};
+
+		inline constexpr uint32_t elementwise_h16[] = {
+#include "elementwise_h16.spv.inc"
+		};
+
 		inline constexpr uint32_t activation[] = {
 #include "activation.spv.inc"
 		};
@@ -53,6 +73,9 @@ namespace gpugrad
 		inline constexpr uint32_t mse_loss[] = {
 #include "mse_loss.spv.inc"
 		};
+		inline constexpr uint32_t waveform_loss[] = {
+#include "waveform_loss.spv.inc"
+		};
 
 		inline constexpr uint32_t elementwise[] = {
 #include "elementwise.spv.inc"
@@ -66,6 +89,18 @@ namespace gpugrad
 #include "mrstft_overlap_add.spv.inc"
 		};
 
+		inline constexpr uint32_t mrstft_spectra[] = {
+#include "mrstft_spectra.spv.inc"
+		};
+
+		inline constexpr uint32_t mrstft_norms[] = {
+#include "mrstft_norms.spv.inc"
+		};
+
+		inline constexpr uint32_t mrstft_gradient[] = {
+#include "mrstft_gradient.spv.inc"
+		};
+
 		inline constexpr uint32_t reduce_partials[] = {
 #include "reduce_partials.spv.inc"
 		};
@@ -75,6 +110,11 @@ namespace gpugrad
 	{
 #define GPUGRAD_SHADER(shader) if (name == #shader) return { spirv::shader, std::size(spirv::shader) };
 
+		GPUGRAD_SHADER(activation_h16)
+		GPUGRAD_SHADER(conv_forward_h16)
+		GPUGRAD_SHADER(conv_input_grad_h16)
+		GPUGRAD_SHADER(conv_weight_grad_h16)
+		GPUGRAD_SHADER(elementwise_h16)
 		GPUGRAD_SHADER(activation)
 		GPUGRAD_SHADER(conv_forward)
 		GPUGRAD_SHADER(conv_input_grad)
@@ -84,8 +124,12 @@ namespace gpugrad
 		GPUGRAD_SHADER(fft_inverse)
 		GPUGRAD_SHADER(gather_windows)
 		GPUGRAD_SHADER(mse_loss)
+		GPUGRAD_SHADER(waveform_loss)
 		GPUGRAD_SHADER(mrstft_frame)
 		GPUGRAD_SHADER(mrstft_overlap_add)
+		GPUGRAD_SHADER(mrstft_spectra)
+		GPUGRAD_SHADER(mrstft_norms)
+		GPUGRAD_SHADER(mrstft_gradient)
 		GPUGRAD_SHADER(reduce_partials)
 
 #undef GPUGRAD_SHADER
