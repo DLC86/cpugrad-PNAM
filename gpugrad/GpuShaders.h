@@ -22,6 +22,10 @@ namespace gpugrad
 
 	namespace spirv
 	{
+		inline constexpr uint32_t adam_update[] = {
+#include "adam_update.spv.inc"
+		};
+
 		inline constexpr uint32_t activation_h16[] = {
 #include "activation_h16.spv.inc"
 		};
@@ -111,6 +115,7 @@ namespace gpugrad
 #define GPUGRAD_SHADER(shader) if (name == #shader) return { spirv::shader, std::size(spirv::shader) };
 
 		GPUGRAD_SHADER(activation_h16)
+		GPUGRAD_SHADER(adam_update)
 		GPUGRAD_SHADER(conv_forward_h16)
 		GPUGRAD_SHADER(conv_input_grad_h16)
 		GPUGRAD_SHADER(conv_weight_grad_h16)

@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "GpuGraph.h"
+#include "GpuAdam.h"
+#include "Optimizer.h"
 #include "GraphTestModels.h"
 
 using CpuBackend = CpuBackendT<float>;
@@ -19,6 +21,53 @@ using gpugrad::GpuBackend;
 
 static const size_t NumWindows = 3;
 static const size_t NumSamples = 1000;
+
+bool CheckGpuAdam(gpugrad::GpuDevice& device)
+{
+	constexpr size_t n = 137;
+	gpugrad::GpuTrainingContext context(device, 1, 2 * n, 2048);
+	auto weights = context.AllocateParameters(n);
+	auto gradients = context.AllocateParameters(n);
+	context.AddWeightGradient(weights, gradients, .5f);
+	std::vector<float> reference(n), gradient(n);
+	for (size_t i = 0; i < n; ++i)
+	{
+		reference[i] = weights.host[i] = float(i) / float(n) - .5f;
+		gradient[i] = gradients.host[i] = float(int(i % 13) - 6) * .03f;
+	}
+	cpugrad::AdamWeightGradientT<float> cpu(reference.data(), gradient.data(), n, .5f);
+	gpugrad::GpuAdam gpu(context);
+	// Upload the initial parameters separately from the reusable step.
+	context.Begin();
+	context.Submit();
+	for (size_t step = 1; step <= 4; ++step)
+	{
+		cpu.ApplyGradients(.003f, .8f, .02f);
+		gpu.SetStep(step, .003f, .8f, .02f);
+		if (step == 1)
+		{
+			context.Begin();
+			gpu.Record();
+			context.RecordDownloadParameters();
+			gpu.RecordStateDownload();
+			context.Submit();
+		}
+		else
+			context.Resubmit();
+		const auto moments = gpu.ReadState(0);
+		for (size_t i = 0; i < n; ++i)
+		{
+			if (std::abs(weights.host[i] - reference[i]) > 2e-6f ||
+			    std::abs(moments[i] - cpu.GetFirstMoment()[i]) > 2e-6f ||
+			    std::abs(moments[n + i] - cpu.GetSecondMoment()[i]) > 2e-6f)
+			{
+				std::cerr << "GPU Adam differs at step " << step << ", index " << i << std::endl;
+				return false;
+			}
+		}
+	}
+	return true;
+}
 
 class CpuContext : public TrainingContextT<float>
 {
@@ -180,7 +229,7 @@ bool Check(gpugrad::GpuDevice& device, const std::string& name, Args... args)
 	auto cpuModel = std::make_unique<CpuModel>(args...);
 	const Results expected = RunOnCpu(*cpuModel, data);
 
-	bool passed = true;
+	bool passed = CheckGpuAdam(*device);
 
 	for (const bool fuse : { true, false })
 	{

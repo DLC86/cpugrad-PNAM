@@ -240,6 +240,15 @@ namespace gpugrad
 			return gradientBlocks;
 		}
 
+		// Make the accumulated gradients available to a GPU optimizer in the
+		// current recording. Submit() and RecordDownloadParameters() also do
+		// this automatically when no optimizer consumes them first.
+		void RecordReduceGradients()
+		{
+			if (!pendingReduces.empty())
+				RecordGradientReduce();
+		}
+
 		// Weight gradients are summed in two stages: a module's kernel writes numPartials partial sums of its count
 		// gradients ([partial][gradient], at the returned offset), and Submit() adds every module's partials to their
 		// gradients with one kernel. The memory persists from step to step, one area per gradient range.
@@ -843,7 +852,7 @@ namespace gpugrad
 
 			VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
 			barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT;
 
 			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier,
 				0, nullptr, 0, nullptr);
@@ -857,11 +866,8 @@ namespace gpugrad
 		{
 			VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
 			barrier.srcAccessMask = sourceAccess;
-			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-
-			// Uniform buffers hold only weights, which only transfers write
-			if (sourceStage == VK_PIPELINE_STAGE_TRANSFER_BIT)
-				barrier.dstAccessMask |= VK_ACCESS_UNIFORM_READ_BIT;
+			// Weights can be written by a device optimizer as well as by an upload.
+			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT;
 
 			vkCmdPipelineBarrier(commandBuffer, sourceStage, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier,
 				0, nullptr, 0, nullptr);
