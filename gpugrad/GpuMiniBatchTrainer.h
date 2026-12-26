@@ -42,7 +42,7 @@ namespace gpugrad
 			device(false, discreteOrAppleOnly),
 			context(device, numWindows, 2 * this->model->GetNumWeights(),
 				((modelFloatsPerWindow + OwnFloatsPerWindow(windowSamples)) * numWindows) + MaxWeightGradientFloats(numWindows, windowSamples, this->model->GetNumWeights()) +
-				GpuMrStftLoss::ArenaFloats(numWindows, windowSamples - this->model->GetReceptiveField()))
+				GpuMrStftLoss::ArenaFloats(numWindows, windowSamples - this->model->GetReceptiveField()) + 2 * numWindows)
 		{
 			this->model->SetTrainingContext(&context);
 
@@ -55,9 +55,11 @@ namespace gpugrad
 			arena.GetBuffer(dOutput, outputSamples);
 			arena.GetBuffer(dInput, windowSamples);
 
-			// Each window's offset in the training data, then the offset of its target spectra in the data buffer
+			// Each window's input/target offsets and (when used) target spectra offset in the data buffer
 			windowOffsets.resize(2 * numWindows);
+			windowSpectraOffsets.resize(numWindows);
 			windowOffsetsTable = arena.Allocate(2 * numWindows);
+			spectraOffsetsTable = arena.Allocate(numWindows);
 
 			mrStft = std::make_unique<GpuMrStftLoss>(context, outputSamples);
 
@@ -279,7 +281,9 @@ namespace gpugrad
 				if (batch.Size != windowSamples)
 					throw std::runtime_error("Training batches must all be the same size on the GPU");
 
-				windowOffsets[window] = (uint32_t)batch.Offset;
+				windowOffsets[2 * window] = (uint32_t)batch.Offset;
+				windowOffsets[2 * window + 1] = (uint32_t)(dataSamples + batch.Offset + (windowSamples - outputSamples));
+				windowSpectraOffsets[window] = 0;
 
 				if (!batchSpectra.empty())
 				{
@@ -288,7 +292,7 @@ namespace gpugrad
 					if (found == batchSpectra.end())
 						throw std::runtime_error("A training batch that wasn't given to SetTrainingData()");
 
-					windowOffsets[numWindows + window] = found->second;
+					windowSpectraOffsets[window] = found->second;
 				}
 			}
 
@@ -303,6 +307,7 @@ namespace gpugrad
 			if (lossOnGpu && (recordedStep == step) && context.CanResubmit())
 			{
 				context.SetHostWords(windowOffsetsTable, windowOffsets.data(), windowOffsets.size());
+				context.SetHostWords(spectraOffsetsTable, windowSpectraOffsets.data(), windowSpectraOffsets.size());
 
 				Mark(Phase::Record);
 
@@ -324,6 +329,7 @@ namespace gpugrad
 			context.Begin();
 
 			context.RecordUpload(windowOffsetsTable, windowOffsets.data(), windowOffsets.size());
+			context.RecordUpload(spectraOffsetsTable, windowSpectraOffsets.data(), windowSpectraOffsets.size());
 
 			RecordGatherInput();
 
@@ -342,7 +348,7 @@ namespace gpugrad
 
 				if (mrStftWeight != 0)
 				{
-					mrStft->Record(windowOffsetsTable, windowOffsetsTable + (uint32_t)numWindows, output, dOutput, (uint32_t)(dataSamples + (windowSamples - outputSamples)),
+					mrStft->Record(windowOffsetsTable, spectraOffsetsTable, output, dOutput, 0,
 						batches.size(), lossScale);
 				}
 
@@ -554,14 +560,12 @@ namespace gpugrad
 		// dOutput from the output and the target: cpugrad's MSELossT, for numActive windows (zero for the rest)
 		void RecordMseLoss(size_t numActive, double lossScale)
 		{
-			const size_t receptiveField = windowSamples - outputSamples;
-
 			struct
 			{
 				uint32_t offsets, outOffset, outStride, dOutOffset, dOutStride, numCols, targetShift, numActive;
 				float scale;
 			} push = { windowOffsetsTable, output.GetOffset(), output.GetWindowStride(), dOutput.GetOffset(), dOutput.GetWindowStride(), (uint32_t)outputSamples,
-				(uint32_t)(dataSamples + receptiveField), (uint32_t)numActive, (float)(2.0 * lossScale * mseWeight / (double)outputSamples) };
+				0, (uint32_t)numActive, (float)(2.0 * lossScale * mseWeight / (double)outputSamples) };
 
 			context.Dispatch("mse_loss", {}, push, NumGroups(outputSamples), (uint32_t)numWindows);
 		}
@@ -670,8 +674,10 @@ namespace gpugrad
 		};
 
 		std::optional<RecordedStep> recordedStep;
-		std::vector<uint32_t> windowOffsets;	// each window's offset into it, this step
+		std::vector<uint32_t> windowOffsets;	// input and target offset pairs, this step
+		std::vector<uint32_t> windowSpectraOffsets;	// target spectra offsets, this step
 		uint32_t windowOffsetsTable = 0;	// their copy in the arena
+		uint32_t spectraOffsetsTable = 0;	// target spectra offsets in the arena
 		bool gpuLoss = false;			// whether the loss's terms can run on the GPU
 		double mseWeight = 0;
 		double mrStftWeight = 0;

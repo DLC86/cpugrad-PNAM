@@ -10,13 +10,13 @@
 
 layout(push_constant) uniform Push
 {
-	uint offsets;
+	uint offsets;	// arena table: each window's input/target offset pair
 	uint outOffset;
 	uint outStride;
 	uint dOutOffset;
 	uint dOutStride;
 	uint numCols;
-	uint targetShift;
+	uint targetShift;	// offset from each window's target offset
 	uint numActive;
 	float scale;
 	float emphScale;
@@ -40,7 +40,7 @@ void main()
 
 	if (window < p.numActive)
 	{
-		const uint targetBase = arenaWords[p.offsets + window] + p.targetShift;
+	const uint targetBase = arenaWords[p.offsets + 2 * window + 1] + p.targetShift;
 		const float error = Error(window, targetBase, t);
 
 		gradient = error * p.scale;

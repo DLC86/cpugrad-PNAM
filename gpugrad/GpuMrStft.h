@@ -149,9 +149,8 @@ namespace gpugrad
 				thread.join();
 		}
 
-		// Records adding the loss's gradient to dOutput, for the first numActive windows. offsetsTable and
-		// spectraTable are arena tables of each window's offset in the training data and of its target spectra in the
-		// data buffer; the target is at targetShift from a window's offset.
+		// Records adding the loss's gradient to dOutput, for the first numActive windows. offsetsTable stores each
+		// window's input/target offset pair; spectraTable stores its optional precomputed target spectra offset.
 		void Record(uint32_t offsetsTable, uint32_t spectraTable, const GpuSpan<1>& output, const GpuSpan<1>& dOutput, uint32_t targetShift,
 			size_t numActive, double lossScale)
 		{

@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
 // SPDX-License-Identifier: MIT
 
-// Each window's input from the data buffer: dst[window][t] = data[offsets[window] + t], one channel. The windows' data
-// offsets are a table of uints in the arena.
+// Each window's input from the data buffer: dst[window][t] = data[offsets[2*window] + t], one channel. The windows'
+// input/target offset pairs are a table of uints in the arena.
 
 #include "common.glsl"
 
@@ -24,5 +24,5 @@ void main()
 	if (t >= p.numCols)
 		return;
 
-	arena[p.dstOffset + window * p.dstStride + t] = data[arenaWords[p.offsets + window] + t];
+	arena[p.dstOffset + window * p.dstStride + t] = data[arenaWords[p.offsets + 2 * window] + t];
 }

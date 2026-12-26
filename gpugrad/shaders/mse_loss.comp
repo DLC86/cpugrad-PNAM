@@ -4,20 +4,20 @@
 // SPDX-License-Identifier: MIT
 
 // The MSE loss gradient of each window, one channel: dOut[t] = scale * (out[t] - target[t]), as cpugrad's MSELossT
-// (with scale = 2 * its scale factor / the number of samples). The target is in the data buffer, at the window's offset
-// (from the arena's table of uints) plus targetShift. Windows from numActive on, which pad a short mini-batch, get zero.
+// (with scale = 2 * its scale factor / the number of samples). The target is in the data buffer, at the window's target
+// offset (from the arena's input/target pair) plus targetShift. Windows from numActive on, which pad a short mini-batch, get zero.
 
 #include "common.glsl"
 
 layout(push_constant) uniform Push
 {
-	uint offsets;
+	uint offsets;	// arena table: each window's input/target offset pair
 	uint outOffset;
 	uint outStride;
 	uint dOutOffset;
 	uint dOutStride;
 	uint numCols;
-	uint targetShift;
+	uint targetShift;	// offset from each window's target offset
 	uint numActive;
 	float scale;
 } p;
@@ -34,7 +34,7 @@ void main()
 
 	if (window < p.numActive)
 	{
-		const float target = data[arenaWords[p.offsets + window] + p.targetShift + t];
+		const float target = data[arenaWords[p.offsets + 2 * window + 1] + p.targetShift + t];
 
 		gradient = (arena[p.outOffset + window * p.outStride + t] - target) * p.scale;
 	}

@@ -18,7 +18,10 @@ const uint FRAME_OFFSET = (N - WIN) / 2;
 
 layout(push_constant) uniform Push
 {
-	uint offsets, outOffset, outStride, targetShift, numSamples, numFrames, twiddles, hann;
+	uint offsets;		// arena table: each window's input/target offset pair
+	uint outOffset, outStride;
+	uint targetShift;	// offset from each window's target offset
+	uint numSamples, numFrames, twiddles, hann;
 	uint target;		// T, the target's spectrum (arena): [window][frame][bin] (re, im)
 	uint spectrum;		// X, the output's, the same layout
 	uint partials;		// (arena): [window][frame] (sum of squared magnitude differences, sum of squared target magnitudes)
@@ -88,7 +91,7 @@ void main()
 
 	const uint frameStart = frame * HOP;
 	const uint outBase = p.outOffset + window * p.outStride;
-	const uint targetBase = arenaWords[p.offsets + window] + p.targetShift;
+	const uint targetBase = arenaWords[p.offsets + 2 * window + 1] + p.targetShift;
 	const uint bins = (window * p.numFrames + frame) * (M + 1) * 2;
 
 	Spectrum(frameStart, outBase, targetBase, 0);

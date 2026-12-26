@@ -30,12 +30,12 @@ const uint FRAME_OFFSET = (N - WIN) / 2;
 
 layout(push_constant) uniform Push
 {
-	uint offsets;		// arena table: each window's offset in the training data
+	uint offsets;		// arena table: each window's input/target offset pair
 	uint spectra;		// arena table: each window's target spectra, in the data buffer
 	uint spectraShift;	// this resolution's spectra within a window's: [frame][bin] (re, im)
 	uint outOffset;		// the model output
 	uint outStride;
-	uint targetShift;	// the target's offset in the data buffer, from the window's offset
+	uint targetShift;	// offset from each window's target offset
 	uint numSamples;	// output samples per window
 	uint frames;		// the frame gradients (arena)
 	uint numFrames;
@@ -87,7 +87,7 @@ void main()
 
 	const uint frameStart = frame * HOP;
 	const uint outBase = p.outOffset + window * p.outStride;
-	const uint targetBase = arenaWords[p.offsets + window] + p.targetShift;
+	const uint targetBase = arenaWords[p.offsets + 2 * window + 1] + p.targetShift;
 
 	// The residual frame, samples in pairs (see fft_forward.comp)
 	for (uint n = lane; n < M; n += LOCAL_SIZE)
