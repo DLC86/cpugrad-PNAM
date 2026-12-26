@@ -59,6 +59,20 @@ namespace gpugrad
 			configured = true;
 		}
 
+		// Per-block scales may change with independent learning-rate schedules.
+		// Keep the base learning rate in SetStep() and update these before Record().
+		void SetLearningRateScales(std::span<const float> scales)
+		{
+			if (scales.size() != blocks.size())
+				throw std::invalid_argument("Invalid GPU Adam learning-rate scale count");
+			for (size_t i = 0; i < scales.size(); ++i)
+			{
+				if (!std::isfinite(scales[i]) || scales[i] < 0.f)
+					throw std::invalid_argument("Invalid GPU Adam learning-rate scale");
+				blocks[i].block.learningRateScale = scales[i];
+			}
+		}
+
 		void Record()
 		{
 			if (!configured) throw std::logic_error("GPU Adam needs SetStep()");
