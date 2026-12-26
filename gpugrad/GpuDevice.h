@@ -128,6 +128,9 @@ namespace gpugrad
 		bool IsRadv() const { return isRadv; }
 		bool HasStorage16() const { return hasStorage16; }
 
+		// Whether it's one of Apple's GPUs
+		bool IsApple() const { return isApple; }
+
 		// Whether a memory type has all these properties
 		bool HasMemoryType(VkMemoryPropertyFlags properties) const
 		{
@@ -358,6 +361,7 @@ namespace gpugrad
 			name = props2.properties.deviceName;
 			subgroupSize = subgroupProps.subgroupSize;
 			isRadv = (driverProps.driverID == VK_DRIVER_ID_MESA_RADV);
+			isApple = (props2.properties.vendorID == AppleVendorId);
 			timestampPeriodNs = limits.timestampPeriod;
 			uniformOffsetAlignment = limits.minUniformBufferOffsetAlignment;
 			maxBufferBytes = maintenance3Props.maxMemoryAllocationSize;
@@ -524,6 +528,7 @@ namespace gpugrad
 		GpuDeviceInfo info;
 		uint32_t subgroupSize = 0;
 		bool isRadv = false;
+		bool isApple = false;
 		double timestampPeriodNs = 1.0;
 		VkDeviceSize uniformOffsetAlignment = 256;
 		bool hasTimestamps = false;
