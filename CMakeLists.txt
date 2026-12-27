@@ -135,6 +135,7 @@ if (GPUGRAD_BUILD)
 		gpugrad/GpuSpan.h
 		gpugrad/GpuArena.h
 		gpugrad/GpuAdam.h
+		gpugrad/GpuConditioner.h
 		gpugrad/GpuContext.h
 		gpugrad/GpuOps.h
 		gpugrad/GpuModel.h

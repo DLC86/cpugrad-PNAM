@@ -7,6 +7,7 @@
 // buffer that modules record their kernels into.
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <initializer_list>
 #include <span>
@@ -50,6 +51,114 @@ namespace gpugrad
 		GpuParameters weights;
 		GpuParameters dWeights;
 		float learningRateScale = 1.0f;
+	};
+
+	// Two batches can be staged on the transfer queue while a compute queue
+	// runs the previous one. The consumer must collect or discard each slot
+	// before the producer can write it again.
+	class GpuDataPrefetch
+	{
+	public:
+		GpuDataPrefetch(GpuDevice& device, size_t words) : device(device), bytes(words * sizeof(float))
+		{
+			try
+			{
+				VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+				poolInfo.queueFamilyIndex = device.GetTransferFamily();
+				GPU_CHECK(vkCreateCommandPool(device.GetDevice(), &poolInfo, nullptr, &pool));
+				for (Slot& slot : slots)
+				{
+					slot.host = device.CreateBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+						VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+					slot.gpu = device.CreateBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+						VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, true);
+					VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+					GPU_CHECK(vkCreateSemaphore(device.GetDevice(), &semaphoreInfo, nullptr, &slot.ready));
+					VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+					alloc.commandPool = pool;
+					alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+					alloc.commandBufferCount = 1;
+					GPU_CHECK(vkAllocateCommandBuffers(device.GetDevice(), &alloc, &slot.command));
+					VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+					GPU_CHECK(vkBeginCommandBuffer(slot.command, &begin));
+					const VkBufferCopy region{0, 0, bytes};
+					vkCmdCopyBuffer(slot.command, slot.host.buffer, slot.gpu.buffer, 1, &region);
+					GPU_CHECK(vkEndCommandBuffer(slot.command));
+				}
+			}
+			catch (...)
+			{
+				Destroy();
+				throw;
+			}
+		}
+
+		~GpuDataPrefetch() { Destroy(); }
+		GpuDataPrefetch(const GpuDataPrefetch&) = delete;
+		GpuDataPrefetch& operator=(const GpuDataPrefetch&) = delete;
+
+		template <typename Fill>
+		bool Enqueue(size_t index, Fill fill)
+		{
+			Slot& slot = slots.at(index);
+			if (slot.pending)
+				return false;
+			fill(static_cast<float*>(slot.host.mapped));
+			VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+			submit.commandBufferCount = 1;
+			submit.pCommandBuffers = &slot.command;
+			submit.signalSemaphoreCount = 1;
+			submit.pSignalSemaphores = &slot.ready;
+			GPU_CHECK(vkQueueSubmit(device.GetTransferQueue(), 1, &submit, VK_NULL_HANDLE));
+			slot.pending = true;
+			return true;
+		}
+
+		template <typename Copy>
+		void Consume(size_t index, Copy copy)
+		{
+			Slot& slot = slots.at(index);
+			if (!slot.pending)
+				throw std::logic_error("GPU upload slot has no pending batch");
+			copy(slot.gpu, bytes, slot.ready);
+			slot.pending = false;
+		}
+
+		void Discard(size_t index)
+		{
+			Slot& slot = slots.at(index);
+			if (!slot.pending)
+				return;
+			device.SubmitAndWait(VK_NULL_HANDLE, slot.ready);
+			slot.pending = false;
+		}
+
+	private:
+		struct Slot
+		{
+			DeviceBuffer host, gpu;
+			VkCommandBuffer command = VK_NULL_HANDLE;
+			VkSemaphore ready = VK_NULL_HANDLE;
+			bool pending = false;
+		};
+
+		void Destroy()
+		{
+			if (slots[0].pending || slots[1].pending)
+				vkDeviceWaitIdle(device.GetDevice());
+			vkDestroyCommandPool(device.GetDevice(), pool, nullptr);
+			for (Slot& slot : slots)
+			{
+				vkDestroySemaphore(device.GetDevice(), slot.ready, nullptr);
+				device.DestroyBuffer(slot.host);
+				device.DestroyBuffer(slot.gpu);
+			}
+		}
+
+		GpuDevice& device;
+		VkDeviceSize bytes;
+		VkCommandPool pool = VK_NULL_HANDLE;
+		std::array<Slot, 2> slots{};
 	};
 
 	class GpuTrainingContext
@@ -367,6 +476,37 @@ namespace gpugrad
 			CreateData(numFloats);
 
 			UploadData(0, values, numFloats);
+		}
+
+		bool EnableDataPrefetch(size_t words)
+		{
+			if (prefetch)
+				return true;
+			const uint64_t budget = std::min<uint64_t>(32ull << 20, device.GetInfo().MemoryBytes / 128);
+			if (device.GetTransferQueue() == VK_NULL_HANDLE || !words || words > budget / (2 * sizeof(float)))
+				return false;
+			prefetch = std::make_unique<GpuDataPrefetch>(device, words);
+			return true;
+		}
+
+		template <typename Fill>
+		bool PrefetchData(size_t index, Fill fill)
+		{
+			return prefetch && prefetch->Enqueue(index, fill);
+		}
+
+		void UsePrefetchedData(size_t index)
+		{
+			prefetch->Consume(index, [&](const DeviceBuffer& source, VkDeviceSize bytes, VkSemaphore ready)
+			{
+				CopyNow(source, data, {{0, 0, bytes}}, ready);
+			});
+		}
+
+		void DiscardPrefetchedData(size_t index)
+		{
+			if (prefetch)
+				prefetch->Discard(index);
 		}
 
 		// numWords words to the arena at offset, now (for constants such as tables; between submits)
@@ -928,7 +1068,8 @@ namespace gpugrad
 			pendingReduces.clear();
 		}
 
-		void CopyNow(const DeviceBuffer& source, const DeviceBuffer& dest, const std::vector<VkBufferCopy>& regions)
+		void CopyNow(const DeviceBuffer& source, const DeviceBuffer& dest,
+		             const std::vector<VkBufferCopy>& regions, VkSemaphore ready = VK_NULL_HANDLE)
 		{
 			VkCommandBuffer copyCommands = device.AllocateCommandBuffer();
 
@@ -939,9 +1080,17 @@ namespace gpugrad
 
 			vkCmdCopyBuffer(copyCommands, source.buffer, dest.buffer, (uint32_t)regions.size(), regions.data());
 
+			if (ready != VK_NULL_HANDLE)
+			{
+				VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+				barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+				barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+				vkCmdPipelineBarrier(copyCommands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+					VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+			}
 			GPU_CHECK(vkEndCommandBuffer(copyCommands));
 
-			device.SubmitAndWait(copyCommands);
+			device.SubmitAndWait(copyCommands, ready);
 
 			device.FreeCommandBuffer(copyCommands);
 		}
@@ -982,6 +1131,7 @@ namespace gpugrad
 		DeviceBuffer staging;	// host copy of memory, for parameters and transfers
 		DeviceBuffer data;		// see SetData()
 		DeviceBuffer upload;	// host-visible, for UploadData()
+		std::unique_ptr<GpuDataPrefetch> prefetch;
 
 		std::unique_ptr<GpuPipelines> pipelines;
 

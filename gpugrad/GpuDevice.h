@@ -53,7 +53,8 @@ namespace gpugrad
 		// discreteOrAppleOnly: throw if there's no discrete GPU or Apple GPU, rather than using another device (such as
 		// a PC's integrated GPU, which shares the CPU's memory bandwidth and so trains no faster than it). Apple's GPUs
 		// are integrated too, but have much more memory bandwidth than the CPU cores can use.
-		explicit GpuDevice(bool enableValidation = false, bool discreteOrAppleOnly = false, int index = -1)
+		explicit GpuDevice(bool enableValidation = false, bool discreteOrAppleOnly = false, int index = -1,
+		                   bool enableTransfer = false)
 		{
 			requestedIndex = index;
 			LoadVulkan();
@@ -101,7 +102,7 @@ namespace gpugrad
 			{
 				PickPhysicalDevice(discreteOrAppleOnly);
 
-				CreateDevice();
+				CreateDevice(enableTransfer);
 			}
 			catch (...)
 			{
@@ -120,6 +121,8 @@ namespace gpugrad
 		GpuDevice& operator=(const GpuDevice&) = delete;
 
 		VkDevice GetDevice() const { return device; }
+		VkQueue GetTransferQueue() const { return transferQueue; }
+		uint32_t GetTransferFamily() const { return transferFamily; }
 		const std::string& GetName() const { return name; }
 		const GpuDeviceInfo& GetInfo() const { return info; }
 		uint32_t GetSubgroupSize() const { return subgroupSize; }
@@ -159,7 +162,8 @@ namespace gpugrad
 		// CPU covers both ends of every buffer.)
 		VkDeviceSize GetMaxBufferBytes() const { return maxBufferBytes; }
 
-		DeviceBuffer CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties)
+		DeviceBuffer CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
+		                          bool sharedWithTransfer = false)
 		{
 			DeviceBuffer result;
 			result.size = size;
@@ -168,6 +172,13 @@ namespace gpugrad
 			bufferInfo.size = size;
 			bufferInfo.usage = usage;
 			bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+			const uint32_t families[] = {computeFamily, transferFamily};
+			if (sharedWithTransfer && transferQueue != VK_NULL_HANDLE && computeFamily != transferFamily)
+			{
+				bufferInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
+				bufferInfo.queueFamilyIndexCount = 2;
+				bufferInfo.pQueueFamilyIndices = families;
+			}
 
 			GPU_CHECK(vkCreateBuffer(device, &bufferInfo, nullptr, &result.buffer));
 
@@ -176,13 +187,19 @@ namespace gpugrad
 
 			VkMemoryAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
 			allocInfo.allocationSize = requirements.size;
-			allocInfo.memoryTypeIndex = FindMemoryType(requirements.memoryTypeBits, properties);
-
-			GPU_CHECK(vkAllocateMemory(device, &allocInfo, nullptr, &result.memory));
-			GPU_CHECK(vkBindBufferMemory(device, result.buffer, result.memory, 0));
-
-			if (properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
-				GPU_CHECK(vkMapMemory(device, result.memory, 0, size, 0, &result.mapped));
+			try
+			{
+				allocInfo.memoryTypeIndex = FindMemoryType(requirements.memoryTypeBits, properties);
+				GPU_CHECK(vkAllocateMemory(device, &allocInfo, nullptr, &result.memory));
+				GPU_CHECK(vkBindBufferMemory(device, result.buffer, result.memory, 0));
+				if (properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+					GPU_CHECK(vkMapMemory(device, result.memory, 0, size, 0, &result.mapped));
+			}
+			catch (...)
+			{
+				DestroyBuffer(result);
+				throw;
+			}
 
 			return result;
 		}
@@ -216,18 +233,25 @@ namespace gpugrad
 			vkFreeCommandBuffers(device, commandPool, 1, &commandBuffer);
 		}
 
-		void SubmitAndWait(VkCommandBuffer commandBuffer)
+		void SubmitAndWait(VkCommandBuffer commandBuffer, VkSemaphore ready = VK_NULL_HANDLE)
 		{
-			SubmitNoWait(commandBuffer);
+			SubmitNoWait(commandBuffer, ready);
 			Wait();
 		}
 
 		// One submit in flight at a time: Wait() for it before the next
-		void SubmitNoWait(VkCommandBuffer commandBuffer)
+		void SubmitNoWait(VkCommandBuffer commandBuffer, VkSemaphore ready = VK_NULL_HANDLE)
 		{
 			VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-			submitInfo.commandBufferCount = 1;
+			submitInfo.commandBufferCount = commandBuffer == VK_NULL_HANDLE ? 0 : 1;
 			submitInfo.pCommandBuffers = &commandBuffer;
+			const VkPipelineStageFlags transferStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+			if (ready != VK_NULL_HANDLE)
+			{
+				submitInfo.waitSemaphoreCount = 1;
+				submitInfo.pWaitSemaphores = &ready;
+				submitInfo.pWaitDstStageMask = &transferStage;
+			}
 
 			GPU_CHECK(vkQueueSubmit(queue, 1, &submitInfo, fence));
 		}
@@ -429,7 +453,7 @@ namespace gpugrad
 			}
 		}
 
-		void CreateDevice()
+		void CreateDevice(bool enableTransfer)
 		{
 			uint32_t count = 0;
 			vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &count, nullptr);
@@ -457,12 +481,35 @@ namespace gpugrad
 			if (queueFamily == UINT32_MAX)
 				throw std::runtime_error("No compute queue");
 
-			const float priority = 1.0f;
+			computeFamily = queueFamily;
+			const float priority[] = {1.0f, 1.0f};
 
-			VkDeviceQueueCreateInfo queueInfo{ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
-			queueInfo.queueFamilyIndex = queueFamily;
-			queueInfo.queueCount = 1;
-			queueInfo.pQueuePriorities = &priority;
+			VkDeviceQueueCreateInfo queues[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO},
+			                                    {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}};
+			queues[0].queueFamilyIndex = queueFamily;
+			queues[0].queueCount = 1;
+			queues[0].pQueuePriorities = priority;
+			uint32_t queueCount = 1, transferIndex = 0;
+			if (enableTransfer)
+			{
+				for (uint32_t i = 0; i < count; ++i)
+					if (families[i].queueCount && (families[i].queueFlags & VK_QUEUE_TRANSFER_BIT) &&
+					    !(families[i].queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)))
+					{
+						transferFamily = i;
+						queues[1].queueFamilyIndex = i;
+						queues[1].queueCount = 1;
+						queues[1].pQueuePriorities = priority;
+						queueCount = 2;
+						break;
+					}
+				if (transferFamily == UINT32_MAX && families[queueFamily].queueCount > 1)
+				{
+					transferFamily = queueFamily;
+					transferIndex = 1;
+					queues[0].queueCount = 2;
+				}
+			}
 
 			// 16-bit storage buffer access, for the 16-bit kernels, where the device has it
 			VkPhysicalDevice16BitStorageFeatures storage16{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES };
@@ -476,8 +523,8 @@ namespace gpugrad
 
 			VkDeviceCreateInfo deviceInfo{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
 			deviceInfo.pNext = &enable16;
-			deviceInfo.queueCreateInfoCount = 1;
-			deviceInfo.pQueueCreateInfos = &queueInfo;
+			deviceInfo.queueCreateInfoCount = queueCount;
+			deviceInfo.pQueueCreateInfos = queues;
 
 			// A portability implementation (such as MoltenVK) must have its subset extension enabled. (The name's macro is
 			// in the beta extensions header.)
@@ -489,9 +536,19 @@ namespace gpugrad
 				deviceInfo.ppEnabledExtensionNames = &portabilitySubset;
 			}
 
-			GPU_CHECK(vkCreateDevice(physicalDevice, &deviceInfo, nullptr, &device));
+			VkResult created = vkCreateDevice(physicalDevice, &deviceInfo, nullptr, &device);
+			if (created != VK_SUCCESS && transferFamily != UINT32_MAX)
+			{
+				transferFamily = UINT32_MAX;
+				queues[0].queueCount = 1;
+				deviceInfo.queueCreateInfoCount = 1;
+				created = vkCreateDevice(physicalDevice, &deviceInfo, nullptr, &device);
+			}
+			GPU_CHECK(created);
 
 			vkGetDeviceQueue(device, queueFamily, 0, &queue);
+			if (transferFamily != UINT32_MAX)
+				vkGetDeviceQueue(device, transferFamily, transferIndex, &transferQueue);
 
 			VkCommandPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
 			poolInfo.queueFamilyIndex = queueFamily;
@@ -521,6 +578,8 @@ namespace gpugrad
 		VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
 		VkDevice device = VK_NULL_HANDLE;
 		VkQueue queue = VK_NULL_HANDLE;
+		VkQueue transferQueue = VK_NULL_HANDLE;
+		uint32_t computeFamily = UINT32_MAX, transferFamily = UINT32_MAX;
 		VkCommandPool commandPool = VK_NULL_HANDLE;
 		VkFence fence = VK_NULL_HANDLE;
 

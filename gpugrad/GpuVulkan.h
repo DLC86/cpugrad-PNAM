@@ -58,6 +58,7 @@
 	X(vkCreateInstance) \
 	X(vkCreatePipelineLayout) \
 	X(vkCreateQueryPool) \
+	X(vkCreateSemaphore) \
 	X(vkCreateShaderModule) \
 	X(vkDestroyBuffer) \
 	X(vkDestroyCommandPool) \
@@ -69,6 +70,7 @@
 	X(vkDestroyPipeline) \
 	X(vkDestroyPipelineLayout) \
 	X(vkDestroyQueryPool) \
+	X(vkDestroySemaphore) \
 	X(vkDestroyShaderModule) \
 	X(vkDeviceWaitIdle) \
 	X(vkEndCommandBuffer) \
