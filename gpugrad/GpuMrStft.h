@@ -160,12 +160,12 @@ namespace gpugrad
 		// Records adding the loss's gradient to dOutput, for the first numActive windows. offsetsTable stores each
 		// window's input/target offset pair; spectraTable stores its optional precomputed target spectra offset.
 		void Record(uint32_t offsetsTable, uint32_t spectraTable, const GpuSpan<1>& output, const GpuSpan<1>& dOutput, uint32_t targetShift,
-			size_t numActive, double lossScale)
+			size_t numActive, double lossScale, bool useFullSpectra = false)
 		{
 			const uint32_t numWindows = (uint32_t)context.GetNumWindows();
 			const double globalScale = lossScale * weight / (double)NumResolutions;
 
-			if (convergenceWeight != 0 || residualFft)
+			if (convergenceWeight != 0 || residualFft || useFullSpectra)
 			{
 				RecordWithConvergence(offsetsTable, output, targetShift, numActive, spectraTable);
 				RecordGradientFromNorms(globalScale, numWindows);
