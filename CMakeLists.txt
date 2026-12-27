@@ -125,6 +125,27 @@ if (GPUGRAD_BUILD)
 		list(APPEND GPUGRAD_SPIRV ${output})
 	endforeach()
 
+	foreach(shader IN ITEMS conv_forward conv_input_grad)
+		set(source ${GPUGRAD_SHADER_DIR}/${shader}.comp)
+		set(output ${GPUGRAD_SPIRV_DIR}/${shader}_packed.spv.inc)
+		add_custom_command(
+			OUTPUT ${output}
+			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -DHALF -DPACKED -I ${GPUGRAD_SHADER_DIR} -o ${output} ${source}
+			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl
+			COMMENT "Compiling ${shader}.comp (packed FP16)")
+		list(APPEND GPUGRAD_SPIRV ${output})
+	endforeach()
+	foreach(shader IN ITEMS conv_forward conv_input_grad)
+		set(source ${GPUGRAD_SHADER_DIR}/${shader}.comp)
+		set(output ${GPUGRAD_SPIRV_DIR}/${shader}_coop.spv.inc)
+		add_custom_command(
+			OUTPUT ${output}
+			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -DHALF -DCOOPERATIVE -I ${GPUGRAD_SHADER_DIR} -o ${output} ${source}
+			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl
+			COMMENT "Compiling ${shader}.comp (cooperative matrix)")
+		list(APPEND GPUGRAD_SPIRV ${output})
+	endforeach()
+
 	add_custom_target(gpugrad-shaders DEPENDS ${GPUGRAD_SPIRV})
 
 	set(GPUGRAD_SOURCES

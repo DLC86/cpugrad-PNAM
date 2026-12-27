@@ -163,8 +163,15 @@ namespace gpugrad
 		if (formats != 0)
 			specialization.push_back(formats);
 
-		context->DispatchWrites({ context->RangeOf(output), context->RangeOf(tailTo) }, formats ? "conv_forward_h16" : "conv_forward", specialization,
-			push, NumGroups(output.GetNumCols()), (uint32_t)context->GetNumWindows());
+		const uint32_t mode = context->GetPackedArithmetic();
+		const uint32_t packed = formats && kernelSize > 1 && InChannels == OutChannels
+			&& (mode != 3 || InChannels == 8) ? mode : 0;
+		const bool usePacked = packed == 2 || (packed == 1 && InChannels == 8);
+		if (usePacked)
+			specialization.push_back(packed == 2);
+
+		context->DispatchWrites({ context->RangeOf(output), context->RangeOf(tailTo) }, packed == 3 ? "conv_forward_coop" : (usePacked ? "conv_forward_packed" : (formats ? "conv_forward_h16" : "conv_forward")), specialization,
+			push, (packed == 3 ? (output.GetNumCols() + 15) / 16 : NumGroups(output.GetNumCols())), (uint32_t)context->GetNumWindows());
 	}
 
 	// dInput (+)= conv^T(dOutput), then (if it has columns) dAddend added to the last dAddend.GetNumCols() columns of
@@ -204,8 +211,15 @@ namespace gpugrad
 		if (formats != 0)
 			specialization.push_back(formats);
 
-		context->DispatchWrites({ context->RangeOf(dInput) }, formats ? "conv_input_grad_h16" : "conv_input_grad", specialization, push,
-			NumGroups(dInput.GetNumCols()), (uint32_t)context->GetNumWindows());
+		const uint32_t mode = context->GetPackedArithmetic();
+		const uint32_t packed = formats && kernelSize > 1 && InChannels == OutChannels
+			&& (mode != 3 || InChannels == 8) ? mode : 0;
+		const bool usePacked = packed == 2 || (packed == 1 && InChannels == 8);
+		if (usePacked)
+			specialization.push_back(packed == 2);
+
+		context->DispatchWrites({ context->RangeOf(dInput) }, packed == 3 ? "conv_input_grad_coop" : (usePacked ? "conv_input_grad_packed" : (formats ? "conv_input_grad_h16" : "conv_input_grad")), specialization, push,
+			(packed == 3 ? (dInput.GetNumCols() + 15) / 16 : NumGroups(dInput.GetNumCols())), (uint32_t)context->GetNumWindows());
 	}
 
 	// dWeights += weight gradients over every window: per-chunk partial sums here, added to dWeights at the end of the

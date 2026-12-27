@@ -10,7 +10,24 @@
 // (DenseBackwardAddActivation() in the backends).
 // One thread per input column, gathering from the output columns that read it, so no two threads write the same place.
 
+#ifdef PACKED
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(constant_id = 11) const bool ACC32 = false;
+#endif
+
+#ifdef COOPERATIVE
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_memory_scope_semantics : require
+#define LOCAL_SIZE 32
+#endif
 #include "common.glsl"
+
+#ifdef COOPERATIVE
+shared float16_t aTile[256], bTile[256];
+shared float resultTile[256];
+#endif
 
 FORMAT_CONSTANT(10)
 
@@ -45,8 +62,55 @@ layout(push_constant) uniform Push
 
 void main()
 {
+#ifdef COOPERATIVE
+	const uint lane = gl_LocalInvocationIndex;
+	const uint start = gl_WorkGroupID.x * 16;
+	const uint u = start + lane;
+	const uint window = gl_WorkGroupID.y;
+	float peak = 0.0;
+	for (uint cell = lane; cell < 16 * K * OUT; cell += 32)
+	{
+		const uint col = start + cell / (K * OUT);
+		const uint tap = (cell / OUT) % K;
+		if (col < p.numInCols && col >= tap * D && col - tap * D < p.numOutCols)
+		{
+			const uint at = p.dOutOffset + window * p.dOutStride + (col - tap * D) * OUT + cell % OUT;
+			peak = max(peak, abs(LoadAs(FORMAT(0), at)));
+		}
+	}
+	const float scale = exp2(clamp(floor(log2(256.0 / max(subgroupMax(peak), 1e-30))), -16.0, 40.0));
+	coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> sum =
+		coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);
+	for (uint base = 0; base < K * OUT; base += 16)
+	{
+		for (uint cell = lane; cell < 256; cell += 32)
+		{
+			const uint col = start + cell / 16;
+			uint q = base + cell % 16;
+			const uint tap = q / OUT;
+			const uint channel = q % OUT;
+			aTile[cell] = float16_t((q < K * OUT && col < p.numInCols && col >= tap * D && col - tap * D < p.numOutCols) ?
+				LoadAs(FORMAT(0), p.dOutOffset + window * p.dOutStride + ((col - tap * D) * OUT + channel)) * scale : 0.0);
+			q = base + cell / 16;
+			const uint c = cell % 16;
+			bTile[cell] = float16_t((q < K * OUT && c < IN) ? LoadWeight(p.weights, (q / OUT * IN + c) * OUT + q % OUT) : 0.0);
+		}
+		barrier();
+		coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> a;
+		coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> b;
+		coopMatLoad(a, aTile, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+		coopMatLoad(b, bTile, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+		sum = coopMatMulAdd(a, b, sum);
+		barrier();
+	}
+	coopMatStore(sum, resultTile, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+	barrier();
+	if (lane >= 16) return;
+#else
 	const uint u = gl_GlobalInvocationID.x;
 	const uint window = gl_WorkGroupID.y;
+
+#endif
 
 	if (u >= p.numInCols)
 		return;
@@ -73,6 +137,42 @@ void main()
 			grads[i] = ACCUMULATE ? LoadAs(FORMAT(1), dInBase + i) : 0.0;
 	}
 
+#ifdef COOPERATIVE
+	for (uint i = 0; i < IN; ++i)
+		grads[i] += resultTile[lane * 16 + i] / scale;
+#elif defined(PACKED)
+	const uint first = min(K, (u > p.numOutCols - 1 ? (u - (p.numOutCols - 1) + D - 1) / D : 0));
+	const uint end = min(K, u / D + 1);
+	for (uint o = 0; o < OUT; ++o)
+	{
+		float peak = 0.0;
+		for (uint k = first; k < end; ++k)
+		{
+			const uint at = p.dOutOffset + window * p.dOutStride + (u - k * D) * OUT + o;
+			peak = max(peak, abs(LoadAs(FORMAT(0), at)));
+		}
+		// BF16 layer gradients may be below the FP16 subnormal range.
+		const float scale = exp2(clamp(floor(log2(256.0 / max(peak, 1e-30))), -16.0, 40.0));
+		for (uint i = 0; i < IN; i += 2)
+		{
+			f16vec2 sum16 = f16vec2(0.0);
+			vec2 sum32 = vec2(0.0);
+			for (uint k = first; k < end; ++k)
+			{
+				const uint at = p.dOutOffset + window * p.dOutStride + (u - k * D) * OUT + o;
+				const float16_t d = float16_t(LoadAs(FORMAT(0), at) * scale);
+				const uint weight = (k * IN + i) * OUT + o;
+				const f16vec2 w = f16vec2(LoadWeight(p.weights, weight),
+					i + 1 < IN ? LoadWeight(p.weights, weight + OUT) : 0.0);
+				if (ACC32) sum32 += vec2(w * d);
+				else sum16 += w * d;
+			}
+			const vec2 sum = (ACC32 ? sum32 : vec2(sum16)) / scale;
+			grads[i] += sum.x;
+			if (i + 1 < IN) grads[i + 1] += sum.y;
+		}
+	}
+#else
 	for (uint k = 0; k < K; k++)
 	{
 		const uint shift = k * D;
@@ -124,6 +224,8 @@ void main()
 			}
 		}
 	}
+
+#endif
 
 	if (ADD)
 	{

@@ -10,7 +10,23 @@
 // (Conv1DForwardMixInActivation()).
 // Weights are [k][in][out], then the bias [out].
 
+#ifdef PACKED
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(constant_id = 15) const bool ACC32 = false;
+#endif
+
+#ifdef COOPERATIVE
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#define LOCAL_SIZE 32
+#endif
 #include "common.glsl"
+
+#ifdef COOPERATIVE
+shared float16_t aTile[256], bTile[256];
+shared float resultTile[256];
+#endif
 
 FORMAT_CONSTANT(14)
 
@@ -52,8 +68,43 @@ layout(push_constant) uniform Push
 
 void main()
 {
+#ifdef COOPERATIVE
+	const uint lane = gl_LocalInvocationIndex;
+	const uint start = gl_WorkGroupID.x * 16;
+	const uint t = start + lane;
+	const uint window = gl_WorkGroupID.y;
+	coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> sum =
+		coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);
+	for (uint base = 0; base < K * IN; base += 16)
+	{
+		for (uint cell = lane; cell < 256; cell += 32)
+		{
+			const uint col = start + cell / 16;
+			uint q = base + cell % 16;
+			const uint tap = q / IN;
+			const uint channel = q % IN;
+			aTile[cell] = float16_t((col < p.numCols && q < K * IN) ?
+				LoadAs(FORMAT(0), p.inOffset + window * p.inStride + ((col + tap * D) * IN + channel)) : 0.0);
+			q = base + cell / 16;
+			const uint c = cell % 16;
+			bTile[cell] = float16_t((q < K * IN && c < OUT) ? LoadWeight(p.weights, q * OUT + c) : 0.0);
+		}
+		barrier();
+		coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> a;
+		coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> b;
+		coopMatLoad(a, aTile, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+		coopMatLoad(b, bTile, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+		sum = coopMatMulAdd(a, b, sum);
+		barrier();
+	}
+	coopMatStore(sum, resultTile, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+	barrier();
+	if (lane >= 16) return;
+#else
 	const uint t = gl_GlobalInvocationID.x;
 	const uint window = gl_WorkGroupID.y;
+
+#endif
 
 	if (t >= p.numCols)
 		return;
@@ -117,6 +168,34 @@ void main()
 		}
 	}
 
+#ifdef COOPERATIVE
+	for (uint o = 0; o < OUT; ++o)
+		sums[o] += resultTile[lane * 16 + o];
+#elif defined(PACKED)
+	// Pair neighbouring output channels. As in the original Vulkan
+	// kernels, promote each input channel's tap sum before adding bias,
+	// residuals, activation or the conditioning term.
+	for (uint i = 0; i < IN; ++i)
+	{
+		for (uint o = 0; o < OUT; o += 2)
+		{
+			f16vec2 sum16 = f16vec2(0.0);
+			vec2 sum32 = vec2(0.0);
+			for (uint k = 0; k < K; ++k)
+			{
+				const uint at = (k * IN + i) * OUT + o;
+				const f16vec2 w = f16vec2(LoadWeight(p.weights, at),
+					o + 1 < OUT ? LoadWeight(p.weights, at + 1) : 0.0);
+				const float16_t x = float16_t(LoadAs(FORMAT(0), inBase + (t + k * D) * IN + i));
+				if (ACC32) sum32 += vec2(w * x);
+				else sum16 += w * x;
+			}
+			const vec2 sum = ACC32 ? sum32 : vec2(sum16);
+			sums[o] += sum.x;
+			if (o + 1 < OUT) sums[o + 1] += sum.y;
+		}
+	}
+#else
 	for (uint k = 0; k < K; k++)
 	{
 		const uint tap = inBase + (t + k * D) * IN;
@@ -163,6 +242,8 @@ void main()
 			}
 		}
 	}
+
+#endif
 
 	if (HAS_BIAS)
 	{

@@ -270,6 +270,18 @@ namespace gpugrad
 			halfMemory = half;
 		}
 
+		// 0 uses the conventional convolution. 1 uses packed FP16 with
+		// FP16 accumulation per input channel; 2 accumulates in FP32.
+		void SetPackedArithmetic(uint32_t mode)
+		{
+			if (mode > 3 || (mode != 0 && (!halfMemory || !device.HasFloat16()))
+				|| (mode == 3 && !device.HasCooperativeMatrix()))
+				throw std::runtime_error("Packed convolution requires FP16 storage and arithmetic");
+			packedArithmetic = mode;
+		}
+
+		uint32_t GetPackedArithmetic() const { return packedArithmetic; }
+
 		bool HasHalfMemory() const
 		{
 			return halfMemory;
@@ -1150,6 +1162,7 @@ namespace gpugrad
 		bool fullBarriers = false;
 		bool uniformWeights = false;
 		bool halfMemory = false;
+		uint32_t packedArithmetic = 0;
 		uint32_t weightGradMaxSums = 0;
 
 		struct GradientReduce

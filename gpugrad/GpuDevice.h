@@ -130,6 +130,8 @@ namespace gpugrad
 		// Whether the driver is RADV, Mesa's for AMD GPUs (the usual one on Linux)
 		bool IsRadv() const { return isRadv; }
 		bool HasStorage16() const { return hasStorage16; }
+		bool HasFloat16() const { return hasFloat16; }
+		bool HasCooperativeMatrix() const { return hasCooperativeMatrix; }
 
 		// Whether it's one of Apple's GPUs
 		bool IsApple() const { return isApple; }
@@ -264,6 +266,8 @@ namespace gpugrad
 
 	private:
 		bool hasStorage16 = false;
+		bool hasFloat16 = false;
+		bool hasCooperativeMatrix = false;
 		int requestedIndex = -1;
 		// Destroys what exists (all of it, or what a failed constructor made)
 		void Destroy()
@@ -453,6 +457,34 @@ namespace gpugrad
 			}
 		}
 
+#ifdef VK_KHR_cooperative_matrix
+		bool SupportsCooperativeMatrix16()
+		{
+			if (subgroupSize != 32 || !HasDeviceExtension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME))
+				return false;
+			VkPhysicalDeviceCooperativeMatrixPropertiesKHR stages{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR };
+			VkPhysicalDeviceProperties2 properties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+			properties.pNext = &stages;
+			vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
+			if (!(stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT))
+				return false;
+			const auto get = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
+				vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
+			uint32_t count = 0;
+			if (!get || get(physicalDevice, &count, nullptr) != VK_SUCCESS || !count)
+				return false;
+			std::vector<VkCooperativeMatrixPropertiesKHR> modes(count, { VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR });
+			if (get(physicalDevice, &count, modes.data()) != VK_SUCCESS)
+				return false;
+			return std::any_of(modes.begin(), modes.begin() + count, [](const auto& mode) {
+				return mode.scope == VK_SCOPE_SUBGROUP_KHR && mode.MSize == 16 && mode.NSize == 16 && mode.KSize == 16 &&
+					mode.AType == VK_COMPONENT_TYPE_FLOAT16_KHR && mode.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+					mode.CType == VK_COMPONENT_TYPE_FLOAT32_KHR && mode.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+					!mode.saturatingAccumulation;
+			});
+		}
+#endif
+
 		void CreateDevice(bool enableTransfer)
 		{
 			uint32_t count = 0;
@@ -514,27 +546,51 @@ namespace gpugrad
 			// 16-bit storage buffer access, for the 16-bit kernels, where the device has it
 			VkPhysicalDevice16BitStorageFeatures storage16{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES };
 			VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+			VkPhysicalDeviceShaderFloat16Int8Features arithmetic{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES };
+			VkPhysicalDeviceProperties properties{};
+			vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+			if (properties.apiVersion >= VK_API_VERSION_1_2)
+				storage16.pNext = &arithmetic;
+#ifdef VK_KHR_cooperative_matrix
+			VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR };
+			if (storage16.pNext && SupportsCooperativeMatrix16())
+				arithmetic.pNext = &cooperative;
+#endif
 			features.pNext = &storage16;
 			vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
 			hasStorage16 = storage16.storageBuffer16BitAccess == VK_TRUE;
 
 			VkPhysicalDevice16BitStorageFeatures enable16{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES };
 			enable16.storageBuffer16BitAccess = storage16.storageBuffer16BitAccess;
+			hasFloat16 = arithmetic.shaderFloat16 == VK_TRUE;
+			VkPhysicalDeviceShaderFloat16Int8Features enableArithmetic{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES };
+			if (hasFloat16)
+			{
+				enableArithmetic.shaderFloat16 = VK_TRUE;
+				enable16.pNext = &enableArithmetic;
+			}
 
 			VkDeviceCreateInfo deviceInfo{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
 			deviceInfo.pNext = &enable16;
 			deviceInfo.queueCreateInfoCount = queueCount;
 			deviceInfo.pQueueCreateInfos = queues;
 
-			// A portability implementation (such as MoltenVK) must have its subset extension enabled. (The name's macro is
-			// in the beta extensions header.)
+			std::vector<const char*> extensions;
 			const char* portabilitySubset = "VK_KHR_portability_subset";
-
 			if (HasDeviceExtension(portabilitySubset))
+				extensions.push_back(portabilitySubset);
+#ifdef VK_KHR_cooperative_matrix
+			VkPhysicalDeviceCooperativeMatrixFeaturesKHR enableCooperative{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR };
+			hasCooperativeMatrix = hasFloat16 && cooperative.cooperativeMatrix == VK_TRUE;
+			if (hasCooperativeMatrix)
 			{
-				deviceInfo.enabledExtensionCount = 1;
-				deviceInfo.ppEnabledExtensionNames = &portabilitySubset;
+				enableCooperative.cooperativeMatrix = VK_TRUE;
+				enableArithmetic.pNext = &enableCooperative;
+				extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
 			}
+#endif
+			deviceInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+			deviceInfo.ppEnabledExtensionNames = extensions.data();
 
 			VkResult created = vkCreateDevice(physicalDevice, &deviceInfo, nullptr, &device);
 			if (created != VK_SUCCESS && transferFamily != UINT32_MAX)
