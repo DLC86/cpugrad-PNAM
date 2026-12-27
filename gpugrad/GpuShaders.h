@@ -53,9 +53,11 @@ namespace gpugrad
 		inline constexpr uint32_t conv_forward_packed[] = {
 #include "conv_forward_packed.spv.inc"
 		};
+#if __has_include("conv_forward_coop.spv.inc")
 		inline constexpr uint32_t conv_forward_coop[] = {
 #include "conv_forward_coop.spv.inc"
 		};
+#endif
 		inline constexpr uint32_t conv_forward[] = {
 #include "conv_forward.spv.inc"
 		};
@@ -63,9 +65,11 @@ namespace gpugrad
 		inline constexpr uint32_t conv_input_grad_packed[] = {
 #include "conv_input_grad_packed.spv.inc"
 		};
+#if __has_include("conv_input_grad_coop.spv.inc")
 		inline constexpr uint32_t conv_input_grad_coop[] = {
 #include "conv_input_grad_coop.spv.inc"
 		};
+#endif
 		inline constexpr uint32_t conv_input_grad[] = {
 #include "conv_input_grad.spv.inc"
 		};
@@ -145,10 +149,14 @@ namespace gpugrad
 		GPUGRAD_SHADER(elementwise_h16)
 		GPUGRAD_SHADER(activation)
 		GPUGRAD_SHADER(conv_forward)
+#if __has_include("conv_forward_coop.spv.inc")
 		GPUGRAD_SHADER(conv_forward_coop)
+#endif
 		GPUGRAD_SHADER(conv_forward_packed)
 		GPUGRAD_SHADER(conv_input_grad)
+#if __has_include("conv_input_grad_coop.spv.inc")
 		GPUGRAD_SHADER(conv_input_grad_coop)
+#endif
 		GPUGRAD_SHADER(conv_input_grad_packed)
 		GPUGRAD_SHADER(conv_weight_grad)
 		GPUGRAD_SHADER(elementwise)

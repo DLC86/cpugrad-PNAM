@@ -457,7 +457,7 @@ namespace gpugrad
 			}
 		}
 
-#ifdef VK_KHR_cooperative_matrix
+#if defined(VK_KHR_cooperative_matrix) && __has_include("conv_forward_coop.spv.inc") && __has_include("conv_input_grad_coop.spv.inc")
 		bool SupportsCooperativeMatrix16()
 		{
 			if (subgroupSize != 32 || !HasDeviceExtension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME))
@@ -551,7 +551,7 @@ namespace gpugrad
 			vkGetPhysicalDeviceProperties(physicalDevice, &properties);
 			if (properties.apiVersion >= VK_API_VERSION_1_2)
 				storage16.pNext = &arithmetic;
-#ifdef VK_KHR_cooperative_matrix
+#if defined(VK_KHR_cooperative_matrix) && __has_include("conv_forward_coop.spv.inc") && __has_include("conv_input_grad_coop.spv.inc")
 			VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR };
 			if (storage16.pNext && SupportsCooperativeMatrix16())
 				arithmetic.pNext = &cooperative;
@@ -579,7 +579,7 @@ namespace gpugrad
 			const char* portabilitySubset = "VK_KHR_portability_subset";
 			if (HasDeviceExtension(portabilitySubset))
 				extensions.push_back(portabilitySubset);
-#ifdef VK_KHR_cooperative_matrix
+#if defined(VK_KHR_cooperative_matrix) && __has_include("conv_forward_coop.spv.inc") && __has_include("conv_input_grad_coop.spv.inc")
 			VkPhysicalDeviceCooperativeMatrixFeaturesKHR enableCooperative{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR };
 			hasCooperativeMatrix = hasFloat16 && cooperative.cooperativeMatrix == VK_TRUE;
 			if (hasCooperativeMatrix)
