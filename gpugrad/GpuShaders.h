@@ -74,6 +74,10 @@ namespace gpugrad
 #include "gather_windows.spv.inc"
 		};
 
+		inline constexpr uint32_t hyper[] = {
+#include "hyper.spv.inc"
+		};
+
 		inline constexpr uint32_t mse_loss[] = {
 #include "mse_loss.spv.inc"
 		};
@@ -128,6 +132,7 @@ namespace gpugrad
 		GPUGRAD_SHADER(fft_forward)
 		GPUGRAD_SHADER(fft_inverse)
 		GPUGRAD_SHADER(gather_windows)
+		GPUGRAD_SHADER(hyper)
 		GPUGRAD_SHADER(mse_loss)
 		GPUGRAD_SHADER(waveform_loss)
 		GPUGRAD_SHADER(mrstft_frame)

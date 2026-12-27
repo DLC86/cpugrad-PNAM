@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// HyperA2/FiLM conditioner passes adapted from ParaNAM's former Vulkan A2
+// engine. Addresses are float offsets in gpugrad's shared arena.
+#version 460
+#include "common.glsl"
+layout(constant_id = 0) const int MODE = 0;
+layout(push_constant) uniform Push { uint a, b, c, d, e, n, k; float slope; } p;
+const uint NONE = 0xffffffffu;
+shared float sums[64];
+uint word(uint offset) { return floatBitsToUint(arena[offset]); }
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (MODE == 0) { // dense layer: y[n] = P[n,k] x + bias; activate when e != 0
+        if (i >= p.n) return;
+        float v = arena[p.b + i];
+        for (uint j = 0; j < p.k; j++) v += arena[p.a + i * p.k + j] * arena[p.c + j];
+        if (p.e != 0u && v < 0.0) v *= p.slope;
+        arena[p.d + i] = v;
+    } else if (MODE == 1) { // d = a + b
+        if (i < p.n) arena[p.d + i] = arena[p.a + i] + arena[p.b + i];
+    } else if (MODE == 2) { // output weights from base, delta/coefficients, anchor, and target table
+        if (i >= p.n) return;
+        uint t = p.e + 4u * i, x = word(t), y = word(t + 1u), rank = word(t + 2u), rest = word(t + 3u);
+        float v = arena[p.b + i];
+        if (rank == NONE) {
+            if (x != NONE) v *= 1.0 + arena[p.a + x];
+            if (y != NONE) v += arena[p.a + y];
+        } else if (rank == 0u) {
+            if (x != NONE) v += arena[p.a + x];
+        } else {
+            float s = 0.0;
+            for (uint r = 0; r < rank; r++) s += arena[p.c + x + r] * arena[p.c + y + r * rest];
+            v += s;
+        }
+        arena[p.d + i] = v;
+    } else if (MODE == 3) { // delta gradient through full and low-rank targets
+        if (i >= p.n) return;
+        uint t = p.e + 5u * i, g = word(t), gs = word(t + 1u), o = word(t + 2u), os_ = word(t + 3u), len = word(t + 4u);
+        float s = 0.0;
+        if (o == NONE) s = len == 0u ? 0.0 : arena[p.a + g];
+        else for (uint j = 0; j < len; j++) s += arena[p.a + g + j * gs] * arena[p.c + o + j * os_];
+        arena[p.d + i] = s;
+    } else if (MODE == 4) { // dense layer weight and bias gradients
+        if (i >= p.n * p.k + p.n) return;
+        arena[p.d + i] = i < p.n * p.k
+            ? arena[p.a + i / p.k] * arena[p.c + i % p.k]
+            : arena[p.a + i - p.n * p.k];
+    } else if (MODE == 5) { // input gradient of a dense layer, including hidden activation slope
+        uint input_ = gl_WorkGroupID.y, lane = gl_LocalInvocationID.x;
+        float s = 0.0;
+        for (uint o = lane; o < p.n; o += 64) s += arena[p.b + o * p.k + input_] * arena[p.a + o];
+        sums[lane] = s;
+        barrier();
+        for (uint w = 32; w > 0; w >>= 1) {
+            if (lane < w) sums[lane] += sums[lane + w];
+            barrier();
+        }
+        if (lane == 0) arena[p.d + input_] = sums[0] * (arena[p.c + input_] > 0.0 ? 1.0 : p.slope);
+    } else if (MODE == 9) { // FiLM coefficient gradients; one workgroup per coefficient
+        uint slot = gl_WorkGroupID.y, lane = gl_LocalInvocationID.x;
+        float g = 0.0;
+        for (uint j = lane; j < p.n; j += 64) {
+            uint t = p.e + 4u * j;
+            if (word(t) == slot) g += arena[p.a + j] * arena[p.b + j];
+            if (word(t + 1u) == slot) g += arena[p.a + j];
+        }
+        sums[lane] = g;
+        barrier();
+        for (uint w = 32; w > 0; w >>= 1) {
+            if (lane < w) sums[lane] += sums[lane + w];
+            barrier();
+        }
+        if (lane == 0) arena[p.d + slot] = sums[0];
+    } else if (MODE == 10) { // FiLM shared acoustic base gradient
+        if (i >= p.n) return;
+        uint slot = word(p.e + 4u * i);
+        arena[p.d + i] = arena[p.a + i] * (slot == NONE ? 1.0 : 1.0 + arena[p.c + slot]);
+    }
+}
