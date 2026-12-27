@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <Eigen/Core>
+#include <type_traits>
+#ifdef CPUGRAD_AMX_OUTER
+#include "amx_outer.h"
+#endif
 
 namespace cpugrad
 {
@@ -118,6 +122,11 @@ namespace cpugrad
 	public:
 		static void Accumulate(const T* rows, const T* columns, T* output, size_t numFrames)
 		{
+#ifdef CPUGRAD_AMX_OUTER
+			if constexpr (std::is_same_v<T, float>)
+				if (paranam_amx::accumulate(rows, columns, output, numFrames, NumRows, NumCols))
+					return;
+#endif
 			// Rows are loaded at the padded width, so the last frames are done separately to not read past the end
 			constexpr size_t TailFrames = (Width - 1) / NumRows;
 
