@@ -1,0 +1,49 @@
+#version 460
+// SPDX-License-Identifier: GPL-3.0-only
+#include "common.glsl"
+
+layout(constant_id = 0) const uint OP = 0;
+layout(push_constant) uniform Push {
+    uint raw, rawStride, signal, signalStride, tail, tailGradient, frames, taps, windows;
+} p;
+
+shared float partial[LOCAL_SIZE];
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint row = gl_WorkGroupID.y;
+    uint raw = p.raw + row * p.rawStride;
+    uint signal = p.signal + row * p.signalStride;
+    if (OP == 0) {
+        if (i >= p.frames) return;
+        float value = arena[raw + i + p.taps];
+        for (uint j = 0; j < p.taps; ++j)
+            value += arena[p.tail + j] * arena[raw + i + p.taps - 1 - j];
+        arena[signal + i] = value;
+    } else if (OP == 1) {
+        if (i >= p.frames + p.taps) return;
+        float value = i >= p.taps ? arena[signal + i - p.taps] : 0.;
+        uint first = p.taps - min(i + 1, p.taps);
+        uint end = min(p.taps, p.frames + p.taps - 1 - i);
+        for (uint j = first; j < end; ++j)
+            value += arena[p.tail + j] * arena[signal + i + j + 1 - p.taps];
+        arena[raw + i] = value;
+    } else {
+        uint tap = gl_WorkGroupID.x;
+        uint lane = gl_LocalInvocationIndex;
+        float sum = 0.;
+        for (uint sampleIndex = lane; sampleIndex < p.windows * p.frames; sampleIndex += LOCAL_SIZE) {
+            uint window = sampleIndex / p.frames;
+            uint frame = sampleIndex % p.frames;
+            sum += arena[p.raw + window * p.rawStride + frame + p.taps - 1 - tap] *
+                   arena[p.signal + window * p.signalStride + frame];
+        }
+        partial[lane] = sum;
+        barrier();
+        for (uint stride = LOCAL_SIZE / 2; stride > 0; stride >>= 1) {
+            if (lane < stride) partial[lane] += partial[lane + stride];
+            barrier();
+        }
+        if (lane == 0) arena[p.tailGradient + tap] = partial[0];
+    }
+}

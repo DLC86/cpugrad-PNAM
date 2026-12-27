@@ -92,7 +92,7 @@ if (GPUGRAD_BUILD)
 
 	set(GPUGRAD_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/gpugrad/shaders)
 	set(GPUGRAD_SPIRV_DIR ${CMAKE_CURRENT_BINARY_DIR}/gpugrad-spirv)
-	set(GPUGRAD_SHADERS activation adam_update conv_forward conv_input_grad conv_weight_grad elementwise fft_forward fft_inverse gather_windows hyper mse_loss waveform_loss level_loss mrstft_frame mrstft_overlap_add mrstft_spectra mrstft_norms mrstft_gradient reduce_partials)
+	set(GPUGRAD_SHADERS activation adam_update conv_forward conv_input_grad conv_weight_grad elementwise fft_forward fft_inverse gather_windows hyper mse_loss waveform_loss level_loss trainable_fir mrstft_frame mrstft_overlap_add mrstft_spectra mrstft_norms mrstft_gradient reduce_partials)
 
 	file(MAKE_DIRECTORY ${GPUGRAD_SPIRV_DIR})
 
