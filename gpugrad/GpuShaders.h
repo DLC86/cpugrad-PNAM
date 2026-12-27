@@ -81,6 +81,10 @@ namespace gpugrad
 		inline constexpr uint32_t mse_loss[] = {
 #include "mse_loss.spv.inc"
 		};
+		inline constexpr uint32_t level_loss[] = {
+#include "level_loss.spv.inc"
+		};
+
 		inline constexpr uint32_t waveform_loss[] = {
 #include "waveform_loss.spv.inc"
 		};
@@ -135,6 +139,7 @@ namespace gpugrad
 		GPUGRAD_SHADER(hyper)
 		GPUGRAD_SHADER(mse_loss)
 		GPUGRAD_SHADER(waveform_loss)
+		GPUGRAD_SHADER(level_loss)
 		GPUGRAD_SHADER(mrstft_frame)
 		GPUGRAD_SHADER(mrstft_overlap_add)
 		GPUGRAD_SHADER(mrstft_spectra)
