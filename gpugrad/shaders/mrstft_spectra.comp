@@ -25,6 +25,8 @@ layout(push_constant) uniform Push
 	uint target;		// T, the target's spectrum (arena): [window][frame][bin] (re, im)
 	uint spectrum;		// X, the output's, the same layout
 	uint partials;		// (arena): [window][frame] (sum of squared magnitude differences, sum of squared target magnitudes)
+	uint residualFft;	// FFT(output - target), then reconstruct FFT(output)
+	uint spectraOffsets, spectraShift; // optional precomputed target FFT offsets in data
 } p;
 
 uint twiddleTable = p.twiddles;
@@ -53,7 +55,9 @@ float WindowedSample(uint frameStart, uint outBase, uint targetBase, uint i, int
 		return 0.0;
 
 	const uint s = SampleIndex(frameStart + i);
-	const float value = (which == 0) ? data[targetBase + s] : arena[outBase + s];
+	float value = (which == 0) ? data[targetBase + s] : arena[outBase + s];
+	if (which == 1 && p.residualFft != 0u)
+		value -= data[targetBase + s];
 
 	return value * arena[p.hann + (i - FRAME_OFFSET)];
 }
@@ -94,12 +98,24 @@ void main()
 	const uint targetBase = arenaWords[p.offsets + 2 * window + 1] + p.targetShift;
 	const uint bins = (window * p.numFrames + frame) * (M + 1) * 2;
 
-	Spectrum(frameStart, outBase, targetBase, 0);
-
-	for (uint k = lane; k <= M; k += LOCAL_SIZE)
+	const uint cached = p.spectraOffsets != 0u ? arenaWords[p.spectraOffsets + window] : 0u;
+	if (cached == 0u)
 	{
-		arena[p.target + bins + 2 * k] = fftB[k].x;
-		arena[p.target + bins + 2 * k + 1] = fftB[k].y;
+		Spectrum(frameStart, outBase, targetBase, 0);
+		for (uint k = lane; k <= M; k += LOCAL_SIZE)
+		{
+			arena[p.target + bins + 2 * k] = fftB[k].x;
+			arena[p.target + bins + 2 * k + 1] = fftB[k].y;
+		}
+	}
+	else
+	{
+		const uint source = cached + p.spectraShift + frame * (M + 1) * 2;
+		for (uint k = lane; k <= M; k += LOCAL_SIZE)
+		{
+			arena[p.target + bins + 2 * k] = data[source + 2 * k];
+			arena[p.target + bins + 2 * k + 1] = data[source + 2 * k + 1];
+		}
 	}
 
 	barrier();
@@ -114,10 +130,15 @@ void main()
 		arena[p.spectrum + bins + 2 * k + 1] = fftB[k].y;
 
 		const vec2 t = vec2(arena[p.target + bins + 2 * k], arena[p.target + bins + 2 * k + 1]);
-		const vec2 x = fftB[k];
-		const float outputMag = sqrt(max(dot(x, x), 1e-8));
-		const float targetMag = sqrt(max(dot(t, t), 1e-8));
-		const float magDiff = outputMag - targetMag;
+		const vec2 d = fftB[k];
+		const vec2 x = p.residualFft != 0u ? t + d : d;
+		const float outputPower = dot(x, x), targetPower = dot(t, t);
+		const float outputMag = sqrt(max(outputPower, 1e-8));
+		const float targetMag = sqrt(max(targetPower, 1e-8));
+		// The power identity avoids subtracting two almost equal magnitudes.
+		const float magDiff = p.residualFft != 0u && min(outputPower, targetPower) >= 1e-8
+			? (2.0 * dot(t, d) + dot(d, d)) / (outputMag + targetMag)
+			: outputMag - targetMag;
 
 		sum += vec2(magDiff * magDiff, targetMag * targetMag);
 	}

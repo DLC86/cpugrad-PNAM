@@ -63,6 +63,14 @@ namespace gpugrad
 			}
 		}
 
+		// Use the split kernels with FFT(output - target), even when
+		// convergence has zero weight. The caller allocates their arena
+		// through EnableConvergence() for either spectral formulation.
+		void SetResidualFft(bool enabled)
+		{
+			residualFft = enabled;
+		}
+
 		GpuMrStftLoss(GpuTrainingContext& context, size_t numSamples) :
 			context(context),
 			numSamples(numSamples)
@@ -157,9 +165,9 @@ namespace gpugrad
 			const uint32_t numWindows = (uint32_t)context.GetNumWindows();
 			const double globalScale = lossScale * weight / (double)NumResolutions;
 
-			if (convergenceWeight != 0)
+			if (convergenceWeight != 0 || residualFft)
 			{
-				RecordWithConvergence(offsetsTable, output, targetShift, numActive, globalScale);
+				RecordWithConvergence(offsetsTable, output, targetShift, numActive, spectraTable);
 				RecordGradientFromNorms(globalScale, numWindows);
 				RecordOverlapAdd(dOutput, numActive);
 
@@ -188,11 +196,12 @@ namespace gpugrad
 
 		// A batch split over devices: record RecordNorms(), submit, read each device's norms (GetNorms()), combine them
 		// (square root of the sum of the squares), then SetNorms() and RecordRest(). lossScale is 1 / the whole batch.
-		void RecordNorms(uint32_t offsetsTable, const GpuSpan<1>& output, uint32_t targetShift, double lossScale)
+		void RecordNorms(uint32_t offsetsTable, const GpuSpan<1>& output, uint32_t targetShift,
+		                 double /*lossScale*/, uint32_t spectraTable = 0)
 		{
 			const uint32_t numWindows = (uint32_t)context.GetNumWindows();
 
-			RecordWithConvergence(offsetsTable, output, targetShift, numWindows, lossScale * weight / (double)NumResolutions);
+			RecordWithConvergence(offsetsTable, output, targetShift, numWindows, spectraTable);
 
 			for (const Resolution& res : resolutions)
 				context.RecordDownload(res.norms, 2);
@@ -246,7 +255,7 @@ namespace gpugrad
 
 		// Every window must be active (the norms are over all of them)
 		void RecordWithConvergence(uint32_t offsetsTable, const GpuSpan<1>& output, uint32_t targetShift,
-			size_t numActive, double globalScale)
+			size_t numActive, uint32_t spectraTable)
 		{
 			const uint32_t numWindows = (uint32_t)context.GetNumWindows();
 
@@ -262,9 +271,11 @@ namespace gpugrad
 			{
 				struct
 				{
-					uint32_t offsets, outOffset, outStride, targetShift, numSamples, numFrames, twiddles, hann, target, residual, partials;
+					uint32_t offsets, outOffset, outStride, targetShift, numSamples, numFrames, twiddles, hann,
+						target, residual, partials, useResidual, spectraOffsets, spectraShift;
 				} push = { offsetsTable, output.GetOffset(), output.GetWindowStride(), targetShift, (uint32_t)numSamples,
-					(uint32_t)res.numFrames, twiddleTable, res.hannTable, res.target, res.residual, res.partials };
+					(uint32_t)res.numFrames, twiddleTable, res.hannTable, res.target, res.residual, res.partials,
+					uint32_t(residualFft), spectraTable, res.spectraShift };
 
 				context.Dispatch("mrstft_spectra", specialization(res), push, (uint32_t)res.numFrames, numWindows);
 			}
@@ -299,9 +310,10 @@ namespace gpugrad
 				{
 					uint32_t frames, numFrames, twiddles, hann, target, residual, norms;
 					float logScale, floorPower, scale, convergenceScale;
+					uint32_t useResidual;
 				} push = { res.frames, (uint32_t)res.numFrames, twiddleTable, res.hannTable, res.target, res.residual, res.norms,
 					(float)(logMagWeight * ((double)n * 0.5) / (double)(res.numFrames * NumBins(res.config))), FloorPower(res.config),
-					(float)(globalScale / (double)n), (float)(convergenceWeight * (double)n * 0.5 * (double)totalWindows) };
+					(float)(globalScale / (double)n), (float)(convergenceWeight * (double)n * 0.5 * (double)totalWindows), uint32_t(residualFft) };
 
 				context.Dispatch("mrstft_gradient", specialization(res), push, (uint32_t)res.numFrames, numWindows);
 			}
@@ -309,6 +321,7 @@ namespace gpugrad
 
 		static constexpr size_t NumResolutions = 3;		// NUM_RESOLUTIONS in mrstft_overlap_add.comp
 		static constexpr size_t TwiddleTableSize = 2048;	// the largest FFT size the kernels support
+		bool residualFft = false;
 
 		struct Resolution
 		{

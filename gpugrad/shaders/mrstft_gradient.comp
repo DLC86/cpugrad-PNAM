@@ -24,6 +24,7 @@ layout(push_constant) uniform Push
 	float floorPower;
 	float scale;		// as mrstft_frame's
 	float convergenceScale;	// sc weight * (N / 2) * batch (the norms are over the batch, scale divides by it)
+	uint residualFft;
 } p;
 
 uint twiddleTable = p.twiddles;
@@ -45,17 +46,21 @@ void main()
 	for (uint k = lane; k <= M; k += LOCAL_SIZE)
 	{
 		const vec2 t = vec2(arena[p.target + bins + 2 * k], arena[p.target + bins + 2 * k + 1]);
-		const vec2 x = vec2(arena[p.spectrum + bins + 2 * k], arena[p.spectrum + bins + 2 * k + 1]);
+		const vec2 d = vec2(arena[p.spectrum + bins + 2 * k], arena[p.spectrum + bins + 2 * k + 1]);
+		const vec2 x = p.residualFft != 0u ? t + d : d;
 
 		const float outputPower = dot(x, x);
+		const float targetPower = dot(t, t);
 		const float outputMag = sqrt(max(outputPower, eps));
-		const float targetMag = sqrt(max(dot(t, t), eps));
+		const float targetMag = sqrt(max(targetPower, eps));
 		const float invOutputMag = 1.0 / outputMag;
 
 		const float clampedPower = max(outputPower, eps);
 		const float floorScale = clampedPower / (clampedPower + p.floorPower);
 
-		const float magDiff = outputMag - targetMag;
+		const float magDiff = p.residualFft != 0u && min(outputPower, targetPower) >= eps
+			? (2.0 * dot(t, d) + dot(d, d)) / (outputMag + targetMag)
+			: outputMag - targetMag;
 		const float sign = (magDiff > 0.0) ? 1.0 : ((magDiff < 0.0) ? -1.0 : 0.0);
 
 		const float dLossDMag = (outputPower >= eps) ? (p.logScale * sign * invOutputMag * floorScale + convergence * magDiff) : 0.0;
