@@ -118,6 +118,7 @@ namespace gpugrad
 
 		// The loss term's weight and parameters (Supports() must be true)
 		void SetHalfAudio(bool enabled) { halfAudio = enabled; }
+		void SetReferenceOffsets(bool enabled) { referenceOffsets = enabled; }
 
 		void SetTerm(const cpugrad::LossTerm& term)
 		{
@@ -279,7 +280,10 @@ namespace gpugrad
 					(uint32_t)res.numFrames, twiddleTable, res.hannTable, res.target, res.residual, res.partials,
 					uint32_t(residualFft), spectraTable, res.spectraShift };
 
-				context.Dispatch("mrstft_spectra", specialization(res), push, (uint32_t)res.numFrames, numWindows);
+				if (referenceOffsets && !residualFft && !spectraTable && !halfAudio)
+					context.Dispatch("mrstft_spectra_reference", { (uint32_t)res.config.FftSize, (uint32_t)TwiddleTableSize, (uint32_t)res.config.WindowSize, (uint32_t)res.config.HopSize }, push, (uint32_t)res.numFrames, numWindows);
+				else
+					context.Dispatch("mrstft_spectra", specialization(res), push, (uint32_t)res.numFrames, numWindows);
 			}
 
 			for (const Resolution& res : resolutions)
@@ -317,7 +321,10 @@ namespace gpugrad
 					(float)(logMagWeight * ((double)n * 0.5) / (double)(res.numFrames * NumBins(res.config))), FloorPower(res.config),
 					(float)(globalScale / (double)n), (float)(convergenceWeight * (double)n * 0.5 * (double)totalWindows), uint32_t(residualFft) };
 
-				context.Dispatch("mrstft_gradient", specialization(res), push, (uint32_t)res.numFrames, numWindows);
+				if (referenceOffsets && !residualFft && !halfAudio)
+					context.Dispatch("mrstft_gradient_reference", { (uint32_t)res.config.FftSize, (uint32_t)TwiddleTableSize, (uint32_t)res.config.WindowSize, (uint32_t)res.config.HopSize }, push, (uint32_t)res.numFrames, numWindows);
+				else
+					context.Dispatch("mrstft_gradient", specialization(res), push, (uint32_t)res.numFrames, numWindows);
 			}
 		}
 
@@ -325,6 +332,7 @@ namespace gpugrad
 		static constexpr size_t TwiddleTableSize = 2048;	// the largest FFT size the kernels support
 		bool residualFft = false;
 		bool halfAudio = true;
+		bool referenceOffsets = false;
 
 		struct Resolution
 		{

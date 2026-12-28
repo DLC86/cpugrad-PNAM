@@ -86,12 +86,20 @@ namespace gpugrad
 #include "fft_inverse.spv.inc"
 		};
 
+		inline constexpr uint32_t gather_windows_reference[] = {
+#include "gather_windows_reference.spv.inc"
+		};
+
 		inline constexpr uint32_t gather_windows[] = {
 #include "gather_windows.spv.inc"
 		};
 
 		inline constexpr uint32_t hyper[] = {
 #include "hyper.spv.inc"
+		};
+
+		inline constexpr uint32_t mse_loss_reference[] = {
+#include "mse_loss_reference.spv.inc"
 		};
 
 		inline constexpr uint32_t mse_loss[] = {
@@ -110,6 +118,10 @@ namespace gpugrad
 #include "level_loss.spv.inc"
 		};
 
+		inline constexpr uint32_t waveform_loss_reference[] = {
+#include "waveform_loss_reference.spv.inc"
+		};
+
 		inline constexpr uint32_t waveform_loss[] = {
 #include "waveform_loss.spv.inc"
 		};
@@ -126,12 +138,20 @@ namespace gpugrad
 #include "mrstft_overlap_add.spv.inc"
 		};
 
+		inline constexpr uint32_t mrstft_spectra_reference[] = {
+#include "mrstft_spectra_reference.spv.inc"
+		};
+
 		inline constexpr uint32_t mrstft_spectra[] = {
 #include "mrstft_spectra.spv.inc"
 		};
 
 		inline constexpr uint32_t mrstft_norms[] = {
 #include "mrstft_norms.spv.inc"
+		};
+
+		inline constexpr uint32_t mrstft_gradient_reference[] = {
+#include "mrstft_gradient_reference.spv.inc"
 		};
 
 		inline constexpr uint32_t mrstft_gradient[] = {
@@ -169,9 +189,12 @@ namespace gpugrad
 		GPUGRAD_SHADER(fft_forward)
 		GPUGRAD_SHADER(fft_inverse)
 		GPUGRAD_SHADER(gather_windows)
+		GPUGRAD_SHADER(gather_windows_reference)
 		GPUGRAD_SHADER(hyper)
 		GPUGRAD_SHADER(mse_loss)
+		GPUGRAD_SHADER(mse_loss_reference)
 		GPUGRAD_SHADER(waveform_loss)
+		GPUGRAD_SHADER(waveform_loss_reference)
 		GPUGRAD_SHADER(level_loss)
 		GPUGRAD_SHADER(parametric_norm)
 		GPUGRAD_SHADER(resident_weights)
@@ -179,8 +202,10 @@ namespace gpugrad
 		GPUGRAD_SHADER(mrstft_frame)
 		GPUGRAD_SHADER(mrstft_overlap_add)
 		GPUGRAD_SHADER(mrstft_spectra)
+		GPUGRAD_SHADER(mrstft_spectra_reference)
 		GPUGRAD_SHADER(mrstft_norms)
 		GPUGRAD_SHADER(mrstft_gradient)
+		GPUGRAD_SHADER(mrstft_gradient_reference)
 		GPUGRAD_SHADER(reduce_partials)
 
 #undef GPUGRAD_SHADER

@@ -111,6 +111,18 @@ if (GPUGRAD_BUILD)
 		list(APPEND GPUGRAD_SPIRV ${output})
 	endforeach()
 
+	# Unmodified upstream resident-FP32 kernels, with the original compact offset ABI.
+	foreach(shader IN ITEMS gather_windows mse_loss waveform_loss mrstft_spectra mrstft_gradient)
+		set(source ${GPUGRAD_SHADER_DIR}/reference/${shader}.comp)
+		set(output ${GPUGRAD_SPIRV_DIR}/${shader}_reference.spv.inc)
+		add_custom_command(
+			OUTPUT ${output}
+			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -I ${GPUGRAD_SHADER_DIR}/reference -I ${GPUGRAD_SHADER_DIR} -o ${output} ${source}
+			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/reference/common.glsl ${GPUGRAD_SHADER_DIR}/fft.glsl
+			COMMENT "Compiling upstream ${shader}.comp")
+		list(APPEND GPUGRAD_SPIRV ${output})
+	endforeach()
+
 	# 16-bit builds of the kernels that read or write activations and layer gradients (GpuTrainingContext::SetHalfMemory())
 	foreach(shader IN ITEMS activation conv_forward conv_input_grad conv_weight_grad elementwise)
 		set(source ${GPUGRAD_SHADER_DIR}/${shader}.comp)
