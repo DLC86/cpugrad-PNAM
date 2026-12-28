@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "GpuContext.h"
+#include "GpuAdam.h"
 
 namespace gpugrad {
 
@@ -30,7 +31,7 @@ public:
         require(std::isfinite(slope) && slope >= 0.f,
                 "GPU conditioner has an invalid activation slope");
         base = context.AllocateParameters(size_t(count));
-        if (film) dBase = context.AllocateParameters(size_t(count));
+        dBase = context.AllocateParameters(size_t(count));
         net = context.AllocateParameters(netCount);
         dNet = context.AllocateParameters(netCount);
 
@@ -46,6 +47,8 @@ public:
         gradCoefficients = arena.Allocate(size_t(widths.back()));
         outputWeights = arena.Allocate(size_t(count));
         gradWeights = arena.Allocate(size_t(count));
+        scratchGradient = arena.Allocate(size_t(count));
+        normOffset = arena.Allocate(1);
         forwardTable = arena.Allocate(size_t(count) * 4);
         if (!film) backwardTable = arena.Allocate(size_t(widths.back()) * 5);
 
@@ -201,6 +204,104 @@ public:
         std::copy_n(dNet.host, netCount, gradNetOut);
     }
 
+    void EnableResident(const float* baseValues, const float* netValues,
+                        const float* baseMoments, const float* netMoments) {
+        require(!residentAdam && baseMoments && netMoments, "Invalid resident conditioner initialization");
+        setParameters(baseValues, netValues);
+        context.AddWeightGradient(base, dBase);
+        context.AddWeightGradient(net, dNet);
+        residentAdam = std::make_unique<GpuAdam>(context);
+        residentAdam->SetState(0, std::span<const float>(baseMoments, 2 * size_t(count)));
+        residentAdam->SetState(1, std::span<const float>(netMoments, 2 * netCount));
+        context.Begin();
+        context.Submit();
+    }
+
+    GpuTrainingContext& GetContext() { return context; }
+    uint32_t GetWeightOffset() const { return outputWeights; }
+    uint32_t GetGradientOffset() const { return gradWeights; }
+    uint32_t GetScratchGradientOffset() const { return scratchGradient; }
+    size_t GetWeightCount() const { return size_t(count); }
+    size_t GetNetCount() const { return netCount; }
+
+    void ForwardResident(const float* input) {
+        require(residentAdam && input, "Resident conditioner is not initialized");
+        context.SelectRecording(2);
+        context.Begin();
+        context.RecordUpload(controls, input, size_t(widths.front()));
+        recordMlpForward();
+        if (!film)
+            dispatch(1, push(h.back(), anchorOffset, 0, anchored, 0, widths.back(), 0),
+                     NumGroups(size_t(widths.back())), 1);
+        dispatch(2, push(h.back(), base.offset, anchored, outputWeights, forwardTable,
+                         uint32_t(count), 0), NumGroups(size_t(count)), 1);
+        context.Submit();
+        forwarded = true;
+    }
+
+    // The acoustic gradient has been copied to gradWeights on the GPU.
+    float BackwardResident() {
+        require(residentAdam && forwarded, "Resident backward requires a matching forward");
+        context.SelectRecording(3);
+        context.Begin();
+        if (film) {
+            dispatch(10, push(gradWeights, base.offset, h.back(), dBase.offset,
+                              forwardTable, uint32_t(count), 0), NumGroups(size_t(count)), 1);
+            dispatch(9, push(gradWeights, base.offset, 0, gradCoefficients,
+                             forwardTable, uint32_t(count), 0), 1, uint32_t(widths.back()));
+            recordMlpBackward(gradCoefficients);
+        } else {
+            // The base gradient is the acoustic gradient.
+            context.RecordCopyFrom(context, gradWeights, dBase.offset, size_t(count));
+            dispatch(3, push(gradWeights, 0, anchored, gradDelta, backwardTable,
+                             uint32_t(widths.back()), 0), NumGroups(size_t(widths.back())), 1);
+            recordMlpBackward(gradDelta);
+        }
+        struct { uint32_t base, baseCount, net, netCount, result; } push{
+            dBase.offset, uint32_t(count), dNet.offset, uint32_t(netCount), normOffset };
+        context.Dispatch("parametric_norm", {}, push, 1, 1);
+        context.RecordDownload(normOffset, 1);
+        context.Submit();
+        float norm = 0.f;
+        context.GetHostWords(normOffset, &norm, 1);
+        preparedResident = true;
+        return norm;
+    }
+
+    void UpdateResident(size_t step, float learningRate, float netRate, float decay, float gradientScale = 1.f, bool decoupled = true) {
+        require(residentAdam && preparedResident && step, "Resident update requires gradients");
+        require(std::isfinite(netRate) && netRate >= 0.f && std::isfinite(learningRate) &&
+                learningRate >= 0.f && std::isfinite(gradientScale) && gradientScale >= 0.f,
+                "Resident update has an invalid learning rate or scale");
+        context.SelectRecording(6);
+        context.Begin();
+        const float maximum = std::max(learningRate, netRate);
+        const std::array<float, 2> scales{ maximum > 0 ? learningRate / maximum : 1.f,
+                                          maximum > 0 ? netRate / maximum : 1.f };
+        residentAdam->SetLearningRateScales(scales);
+        residentAdam->SetStep(step, maximum, gradientScale, decay, .9f, .999f, 1e-8f, decoupled);
+        residentAdam->Record();
+        context.Submit();
+        forwarded = false;
+        preparedResident = false;
+    }
+
+    void SynchronizeResident(float* baseValues, float* netValues,
+                             float* baseMoments, float* netMoments) {
+        require(residentAdam && baseValues && netValues && baseMoments && netMoments,
+                "Invalid resident synchronization");
+        context.SelectRecording(4);
+        context.Begin();
+        context.RecordDownloadParameters();
+        residentAdam->RecordStateDownload();
+        context.Submit();
+        std::copy_n(base.host, size_t(count), baseValues);
+        std::copy_n(net.host, netCount, netValues);
+        auto first = residentAdam->ReadState(0), second = residentAdam->ReadState(1);
+        std::copy(first.begin(), first.end(), baseMoments);
+        std::copy(second.begin(), second.end(), netMoments);
+    }
+
 private:
     static void require(bool valid, const char* message) {
         if (!valid) throw std::invalid_argument(message);
@@ -224,7 +325,7 @@ private:
     }
     static size_t arenaCapacity(int count, const std::vector<int>& widths) {
         require(count > 0 && !widths.empty(), "GPU conditioner arena has invalid dimensions");
-        size_t total = 8192 + size_t(count) * 12 + size_t(widths.back()) * 12;
+        size_t total = 16384 + size_t(count) * 14 + size_t(widths.back()) * 12 + 2 * parameterCount(widths);
         for (int width : widths) total += size_t(width) * 3;
         return total;
     }
@@ -298,9 +399,12 @@ private:
     gpugrad::GpuParameters base, dBase, net, dNet;
     std::vector<uint32_t> h, gh;
     uint32_t controls = 0, anchored = 0, gradDelta = 0, gradCoefficients = 0;
+    uint32_t scratchGradient = 0, normOffset = 0;
+    bool preparedResident = false;
     uint32_t outputWeights = 0, gradWeights = 0, forwardTable = 0, backwardTable = 0;
     uint32_t anchorOffset = 0;
     bool forwarded = false;
+    std::unique_ptr<GpuAdam> residentAdam;
 };
 
 }  // namespace gpugrad

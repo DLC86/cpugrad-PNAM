@@ -32,7 +32,7 @@ namespace gpugrad
 		explicit GpuAdam(GpuTrainingContext& context) : context(context)
 		{
 			auto& arena = context.GetBufferArena();
-			settingsOffset = arena.Allocate(8);
+			settingsOffset = arena.Allocate(16);
 			for (const auto& block : context.GetGradientBlocks())
 			{
 				if (block.weights.count != block.dWeights.count ||
@@ -48,13 +48,14 @@ namespace gpugrad
 		// timestep is one-based. Updating it only changes the upload's host
 		// staging words, so an otherwise identical command can be resubmitted.
 		void SetStep(size_t timestep, float learningRate, float scale = 1.f,
-			float decay = 0.f, float beta1 = .9f, float beta2 = .999f, float epsilon = 1e-8f)
+			float decay = 0.f, float beta1 = .9f, float beta2 = .999f, float epsilon = 1e-8f,
+            bool decoupled = true)
 		{
 			if (!timestep || !(beta1 >= 0.f && beta1 < 1.f) ||
 			    !(beta2 >= 0.f && beta2 < 1.f) || !(epsilon > 0.f))
 				throw std::invalid_argument("Invalid GPU Adam settings");
 			settings = { learningRate, beta1, beta2, epsilon, decay, scale,
-				1.f - float(std::pow(beta1, timestep)), 1.f - float(std::pow(beta2, timestep)) };
+				1.f - float(std::pow(beta1, timestep)), 1.f - float(std::pow(beta2, timestep)), decoupled ? 1.f : 0.f };
 			context.SetHostWords(settingsOffset, settings.data(), settings.size());
 			configured = true;
 		}
@@ -136,7 +137,7 @@ namespace gpugrad
 		struct Block { GradientBlock block; uint32_t offset; };
 		GpuTrainingContext& context;
 		std::vector<Block> blocks;
-		std::array<float, 8> settings{};
+		std::array<float, 9> settings{};
 		uint32_t settingsOffset = 0;
 		bool configured = false;
 	};

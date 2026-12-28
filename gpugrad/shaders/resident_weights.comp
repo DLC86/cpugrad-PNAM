@@ -1,0 +1,22 @@
+#version 460
+// SPDX-License-Identifier: GPL-3.0-only
+#include "common.glsl"
+layout(constant_id = 0) const uint OP = 0;
+layout(push_constant) uniform Push { uint table, values, destination, count; } p;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= p.count) return;
+    if (OP == 0) {
+        uint source = floatBitsToUint(arena[p.table + 3*i]);
+        uint target = floatBitsToUint(arena[p.table + 3*i + 1]);
+        arena[target] = arena[p.values + source];
+    } else if (OP == 1) {
+        uint target = floatBitsToUint(arena[p.table + 3*i]);
+        uint source = floatBitsToUint(arena[p.table + 3*i + 2]);
+        arena[p.values + target] = arena[source];
+    } else if (OP == 2) {
+        arena[p.destination + i] += arena[p.values + i];
+    } else {
+        arena[p.values + i] = 0.0;
+    }
+}

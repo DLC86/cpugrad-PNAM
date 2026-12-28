@@ -709,6 +709,33 @@ namespace gpugrad
 
 		// Records copying numWords words of the arena at offset to the host copy (read them with GetHostWords() after
 		// the submit)
+		// Both contexts must have completed their previous submissions and
+		// belong to the same Vulkan device. Copies stay in device memory.
+		void RecordCopyFrom(const GpuTrainingContext& source, uint32_t sourceOffset,
+			uint32_t destinationOffset, size_t numWords)
+		{
+			if (device.GetDevice() != source.device.GetDevice() ||
+				uint64_t(sourceOffset) + numWords > source.memory.size / sizeof(float) ||
+				uint64_t(destinationOffset) + numWords > memory.size / sizeof(float))
+				throw std::invalid_argument("Invalid GPU context copy");
+			FlushDeferredBarrier();
+			Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+			VkBufferCopy region{ VkDeviceSize(sourceOffset) * sizeof(float),
+				VkDeviceSize(destinationOffset) * sizeof(float), numWords * sizeof(float) };
+			vkCmdCopyBuffer(commandBuffer, source.memory.buffer, memory.buffer, 1, &region);
+			Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+		}
+
+		void RecordZeroGradients()
+		{
+			for (const auto& block : gradientBlocks)
+			{
+				struct { uint32_t weights, gradients, firstMoment, secondMoment, count, settings;
+					float scale; } push{ 0, block.dWeights.offset, 0, 0, uint32_t(block.dWeights.count), 0, 0.f };
+				Dispatch("adam_update", { 1 }, push, NumGroups(block.dWeights.count), 1);
+			}
+		}
+
 		void RecordDownload(uint32_t offset, size_t numWords)
 		{
 			FlushDeferredBarrier();

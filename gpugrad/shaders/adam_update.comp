@@ -29,11 +29,13 @@ void main()
     float scale = arena[p.settings + 5];
     float correction1 = arena[p.settings + 6];
     float correction2 = arena[p.settings + 7];
+    float w = arena[p.weights + i];
+    bool decoupled = arena[p.settings + 8] != 0.0;
     float g = arena[p.gradients + i] * scale;
+    if (!decoupled) g += decay * w;
     float m = beta1 * arena[p.firstMoment + i] + (1.0 - beta1) * g;
     float v = beta2 * arena[p.secondMoment + i] + (1.0 - beta2) * (g * g);
-    float w = arena[p.weights + i];
-    w -= lr * decay * w;
+    if (decoupled) w -= lr * decay * w;
     w -= (lr * (m / correction1)) / (sqrt(v / correction2) + epsilon);
     arena[p.firstMoment + i] = m;
     arena[p.secondMoment + i] = v;

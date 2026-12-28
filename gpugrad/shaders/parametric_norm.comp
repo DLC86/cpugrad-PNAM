@@ -1,0 +1,25 @@
+#version 460
+// SPDX-License-Identifier: GPL-3.0-only
+#define LOCAL_SIZE 256
+#include "common.glsl"
+layout(push_constant) uniform Push { uint base, baseCount, net, netCount, result; } p;
+shared float partial[LOCAL_SIZE];
+void main() {
+    uint lane = gl_LocalInvocationIndex;
+    float sum = 0.0;
+    for (uint i = lane; i < p.baseCount; i += LOCAL_SIZE) {
+        float value = arena[p.base + i];
+        sum += value * value;
+    }
+    for (uint i = lane; i < p.netCount; i += LOCAL_SIZE) {
+        float value = arena[p.net + i];
+        sum += value * value;
+    }
+    partial[lane] = sum;
+    barrier();
+    for (uint stride = LOCAL_SIZE / 2; stride > 0; stride >>= 1) {
+        if (lane < stride) partial[lane] += partial[lane + stride];
+        barrier();
+    }
+    if (lane == 0) arena[p.result] = partial[0];
+}

@@ -100,6 +100,12 @@ namespace gpugrad
 		inline constexpr uint32_t trainable_fir[] = {
 #include "trainable_fir.spv.inc"
 		};
+		inline constexpr uint32_t resident_weights[] = {
+#include "resident_weights.spv.inc"
+		};
+		inline constexpr uint32_t parametric_norm[] = {
+#include "parametric_norm.spv.inc"
+		};
 		inline constexpr uint32_t level_loss[] = {
 #include "level_loss.spv.inc"
 		};
@@ -167,6 +173,8 @@ namespace gpugrad
 		GPUGRAD_SHADER(mse_loss)
 		GPUGRAD_SHADER(waveform_loss)
 		GPUGRAD_SHADER(level_loss)
+		GPUGRAD_SHADER(parametric_norm)
+		GPUGRAD_SHADER(resident_weights)
 		GPUGRAD_SHADER(trainable_fir)
 		GPUGRAD_SHADER(mrstft_frame)
 		GPUGRAD_SHADER(mrstft_overlap_add)
