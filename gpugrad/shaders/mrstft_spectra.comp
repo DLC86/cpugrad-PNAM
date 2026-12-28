@@ -55,9 +55,9 @@ float WindowedSample(uint frameStart, uint outBase, uint targetBase, uint i, int
 		return 0.0;
 
 	const uint s = SampleIndex(frameStart + i);
-	float value = (which == 0) ? data[targetBase + s] : arena[outBase + s];
+	float value = (which == 0) ? LoadAudio(targetBase + s) : arena[outBase + s];
 	if (which == 1 && p.residualFft != 0u)
-		value -= data[targetBase + s];
+		value -= LoadAudio(targetBase + s);
 
 	return value * arena[p.hann + (i - FRAME_OFFSET)];
 }

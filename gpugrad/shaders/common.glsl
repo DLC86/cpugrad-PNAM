@@ -158,3 +158,18 @@ layout(std430, binding = 1) readonly buffer Data
 {
 	float data[];
 };
+
+// Resident FP16 offsets carry bit 31 and address individual half samples.
+// Streamed samples and cached FFT spectra keep their ordinary FP32 addresses.
+layout(std430, binding = 1) readonly buffer DataWords
+{
+	uint dataWords[];
+};
+float LoadAudio(uint offset)
+{
+	if ((offset & 0x80000000u) == 0u)
+		return data[offset];
+	uint index = offset & 0x7fffffffu;
+	vec2 values = unpackHalf2x16(dataWords[index >> 1]);
+	return values[index & 1u];
+}

@@ -25,7 +25,7 @@ layout(push_constant) uniform Push
 
 float Error(uint window, uint targetBase, uint t)
 {
-	return arena[p.outOffset + window * p.outStride + t] - data[targetBase + t];
+	return arena[p.outOffset + window * p.outStride + t] - LoadAudio(targetBase + t);
 }
 
 void main()

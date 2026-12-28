@@ -24,5 +24,5 @@ void main()
 	if (t >= p.numCols)
 		return;
 
-	arena[p.dstOffset + window * p.dstStride + t] = data[arenaWords[p.offsets + 2 * window] + t];
+	arena[p.dstOffset + window * p.dstStride + t] = LoadAudio(arenaWords[p.offsets + 2 * window] + t);
 }

@@ -34,7 +34,7 @@ void main()
 
 	if (window < p.numActive)
 	{
-		const float target = data[arenaWords[p.offsets + 2 * window + 1] + p.targetShift + t];
+		const float target = LoadAudio(arenaWords[p.offsets + 2 * window + 1] + p.targetShift + t);
 
 		gradient = (arena[p.outOffset + window * p.outStride + t] - target) * p.scale;
 	}

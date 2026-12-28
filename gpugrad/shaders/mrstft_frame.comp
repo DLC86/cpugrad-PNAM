@@ -73,7 +73,7 @@ float WindowedResidual(uint frameStart, uint outBase, uint targetBase, uint i)
 
 	const uint s = SampleIndex(frameStart + i);
 
-	return (arena[outBase + s] - data[targetBase + s]) * arena[p.hann + (i - FRAME_OFFSET)];
+	return (arena[outBase + s] - LoadAudio(targetBase + s)) * arena[p.hann + (i - FRAME_OFFSET)];
 }
 
 void main()
