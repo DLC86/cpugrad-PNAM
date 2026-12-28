@@ -6,13 +6,27 @@ layout(push_constant) uniform Push { uint base, baseCount, net, netCount, result
 shared float partial[LOCAL_SIZE];
 void main() {
     uint lane = gl_LocalInvocationIndex;
+    float peak = 0.0;
+    for (uint i = lane; i < p.baseCount; i += LOCAL_SIZE)
+        peak = max(peak, abs(arena[p.base + i]));
+    for (uint i = lane; i < p.netCount; i += LOCAL_SIZE)
+        peak = max(peak, abs(arena[p.net + i]));
+    partial[lane] = peak;
+    barrier();
+    for (uint stride = LOCAL_SIZE / 2; stride > 0; stride >>= 1) {
+        if (lane < stride) partial[lane] = max(partial[lane], partial[lane + stride]);
+        barrier();
+    }
+    peak = partial[0];
+    barrier();
+    float scale = peak > 0.0 ? peak : 1.0;
     float sum = 0.0;
     for (uint i = lane; i < p.baseCount; i += LOCAL_SIZE) {
-        float value = arena[p.base + i];
+        float value = arena[p.base + i] / scale;
         sum += value * value;
     }
     for (uint i = lane; i < p.netCount; i += LOCAL_SIZE) {
-        float value = arena[p.net + i];
+        float value = arena[p.net + i] / scale;
         sum += value * value;
     }
     partial[lane] = sum;
@@ -21,5 +35,8 @@ void main() {
         if (lane < stride) partial[lane] += partial[lane + stride];
         barrier();
     }
-    if (lane == 0) arena[p.result] = partial[0];
+    if (lane == 0) {
+        arena[p.result] = peak;
+        arena[p.result + 1] = partial[0];
+    }
 }

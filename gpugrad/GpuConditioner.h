@@ -3,6 +3,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <memory>
+#include <span>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -48,7 +51,7 @@ public:
         outputWeights = arena.Allocate(size_t(count));
         gradWeights = arena.Allocate(size_t(count));
         scratchGradient = arena.Allocate(size_t(count));
-        normOffset = arena.Allocate(1);
+        normOffset = arena.Allocate(2);
         forwardTable = arena.Allocate(size_t(count) * 4);
         if (!film) backwardTable = arena.Allocate(size_t(widths.back()) * 5);
 
@@ -240,7 +243,7 @@ public:
     }
 
     // The acoustic gradient has been copied to gradWeights on the GPU.
-    float BackwardResident() {
+    double BackwardResident() {
         require(residentAdam && forwarded, "Resident backward requires a matching forward");
         context.SelectRecording(3);
         context.Begin();
@@ -260,12 +263,12 @@ public:
         struct { uint32_t base, baseCount, net, netCount, result; } push{
             dBase.offset, uint32_t(count), dNet.offset, uint32_t(netCount), normOffset };
         context.Dispatch("parametric_norm", {}, push, 1, 1);
-        context.RecordDownload(normOffset, 1);
+        context.RecordDownload(normOffset, 2);
         context.Submit();
-        float norm = 0.f;
-        context.GetHostWords(normOffset, &norm, 1);
+        std::array<float, 2> norm{};
+        context.GetHostWords(normOffset, norm.data(), norm.size());
         preparedResident = true;
-        return norm;
+        return double(norm[0]) * double(norm[0]) * double(norm[1]);
     }
 
     void UpdateResident(size_t step, float learningRate, float netRate, float decay, float gradientScale = 1.f, bool decoupled = true) {
