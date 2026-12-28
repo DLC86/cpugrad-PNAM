@@ -165,9 +165,14 @@ layout(std430, binding = 1) readonly buffer DataWords
 {
 	uint dataWords[];
 };
+#ifdef AUDIO_FORMAT_ID
+layout(constant_id = AUDIO_FORMAT_ID) const bool AUDIO_MAY_BE_HALF = true;
+#else
+const bool AUDIO_MAY_BE_HALF = true;
+#endif
 float LoadAudio(uint offset)
 {
-	if ((offset & 0x80000000u) == 0u)
+	if (!AUDIO_MAY_BE_HALF || (offset & 0x80000000u) == 0u)
 		return data[offset];
 	uint index = offset & 0x7fffffffu;
 	vec2 values = unpackHalf2x16(dataWords[index >> 1]);

@@ -7,6 +7,7 @@
 // (with scale = 2 * its scale factor / the number of samples). The target is in the data buffer, at the window's target
 // offset (from the arena's input/target pair) plus targetShift. Windows from numActive on, which pad a short mini-batch, get zero.
 
+#define AUDIO_FORMAT_ID 0
 #include "common.glsl"
 
 layout(push_constant) uniform Push

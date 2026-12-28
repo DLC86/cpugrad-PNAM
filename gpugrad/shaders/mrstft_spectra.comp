@@ -5,12 +5,15 @@
 // in three. This one: each frame's residual spectrum D and its partial sums for the two norms.
 #define LOCAL_SIZE 256
 
+#define AUDIO_FORMAT_ID 4
 #include "common.glsl"
 
 layout(constant_id = 0) const uint N = 2048;
 layout(constant_id = 1) const uint TABLE_N = 2048;
 layout(constant_id = 2) const uint WIN = 1200;
 layout(constant_id = 3) const uint HOP = 240;
+layout(constant_id = 5) const bool MAY_USE_RESIDUAL_FFT = true;
+layout(constant_id = 6) const bool MAY_USE_TARGET_CACHE = true;
 
 const uint M = N / 2;
 const uint PAD = N / 2;
@@ -56,7 +59,7 @@ float WindowedSample(uint frameStart, uint outBase, uint targetBase, uint i, int
 
 	const uint s = SampleIndex(frameStart + i);
 	float value = (which == 0) ? LoadAudio(targetBase + s) : arena[outBase + s];
-	if (which == 1 && p.residualFft != 0u)
+	if (which == 1 && (MAY_USE_RESIDUAL_FFT && p.residualFft != 0u))
 		value -= LoadAudio(targetBase + s);
 
 	return value * arena[p.hann + (i - FRAME_OFFSET)];
@@ -98,7 +101,7 @@ void main()
 	const uint targetBase = arenaWords[p.offsets + 2 * window + 1] + p.targetShift;
 	const uint bins = (window * p.numFrames + frame) * (M + 1) * 2;
 
-	const uint cached = p.spectraOffsets != 0u ? arenaWords[p.spectraOffsets + window] : 0u;
+	const uint cached = (MAY_USE_TARGET_CACHE && p.spectraOffsets != 0u) ? arenaWords[p.spectraOffsets + window] : 0u;
 	if (cached == 0u)
 	{
 		Spectrum(frameStart, outBase, targetBase, 0);
@@ -131,12 +134,12 @@ void main()
 
 		const vec2 t = vec2(arena[p.target + bins + 2 * k], arena[p.target + bins + 2 * k + 1]);
 		const vec2 d = fftB[k];
-		const vec2 x = p.residualFft != 0u ? t + d : d;
+		const vec2 x = (MAY_USE_RESIDUAL_FFT && p.residualFft != 0u) ? t + d : d;
 		const float outputPower = dot(x, x), targetPower = dot(t, t);
 		const float outputMag = sqrt(max(outputPower, 1e-8));
 		const float targetMag = sqrt(max(targetPower, 1e-8));
 		// The power identity avoids subtracting two almost equal magnitudes.
-		const float magDiff = p.residualFft != 0u && min(outputPower, targetPower) >= 1e-8
+		const float magDiff = (MAY_USE_RESIDUAL_FFT && p.residualFft != 0u) && min(outputPower, targetPower) >= 1e-8
 			? (2.0 * dot(t, d) + dot(d, d)) / (outputMag + targetMag)
 			: outputMag - targetMag;
 

@@ -6,6 +6,7 @@
 //   h[t] = e[t] - pre * e[t-1], for t >= 1
 //   dOut[t] = scale * e[t] + emphScale * (h[t] - pre * h[t+1])
 
+#define AUDIO_FORMAT_ID 0
 #include "common.glsl"
 
 layout(push_constant) uniform Push

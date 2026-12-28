@@ -11,6 +11,7 @@ layout(constant_id = 0) const uint N = 2048;
 layout(constant_id = 1) const uint TABLE_N = 2048;
 layout(constant_id = 2) const uint WIN = 1200;
 layout(constant_id = 3) const uint HOP = 240;
+layout(constant_id = 4) const bool MAY_USE_RESIDUAL_FFT = true;
 
 const uint M = N / 2;
 const uint PAD = N / 2;
@@ -47,7 +48,7 @@ void main()
 	{
 		const vec2 t = vec2(arena[p.target + bins + 2 * k], arena[p.target + bins + 2 * k + 1]);
 		const vec2 d = vec2(arena[p.spectrum + bins + 2 * k], arena[p.spectrum + bins + 2 * k + 1]);
-		const vec2 x = p.residualFft != 0u ? t + d : d;
+		const vec2 x = (MAY_USE_RESIDUAL_FFT && p.residualFft != 0u) ? t + d : d;
 
 		const float outputPower = dot(x, x);
 		const float targetPower = dot(t, t);
@@ -58,7 +59,7 @@ void main()
 		const float clampedPower = max(outputPower, eps);
 		const float floorScale = clampedPower / (clampedPower + p.floorPower);
 
-		const float magDiff = p.residualFft != 0u && min(outputPower, targetPower) >= eps
+		const float magDiff = (MAY_USE_RESIDUAL_FFT && p.residualFft != 0u) && min(outputPower, targetPower) >= eps
 			? (2.0 * dot(t, d) + dot(d, d)) / (outputMag + targetMag)
 			: outputMag - targetMag;
 		const float sign = (magDiff > 0.0) ? 1.0 : ((magDiff < 0.0) ? -1.0 : 0.0);

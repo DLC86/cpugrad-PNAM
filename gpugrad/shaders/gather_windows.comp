@@ -6,6 +6,7 @@
 // Each window's input from the data buffer: dst[window][t] = data[offsets[2*window] + t], one channel. The windows'
 // input/target offset pairs are a table of uints in the arena.
 
+#define AUDIO_FORMAT_ID 0
 #include "common.glsl"
 
 layout(push_constant) uniform Push

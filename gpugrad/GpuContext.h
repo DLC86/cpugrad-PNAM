@@ -1009,7 +1009,9 @@ namespace gpugrad
 		{
 			if (barrier)
 			{
-				Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+				Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+					shader == "resident_weights" || shader == "adam_update" ||
+					shader == "hyper" || shader == "parametric_norm");
 
 				deferredReads.clear();
 				barrierPending = false;
@@ -1031,7 +1033,7 @@ namespace gpugrad
 
 			VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
 			barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT;
+			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
 
 			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier,
 				0, nullptr, 0, nullptr);
@@ -1041,12 +1043,14 @@ namespace gpugrad
 		}
 
 		// For the kernels and transfers after it
-		void Barrier(VkPipelineStageFlags sourceStage, VkAccessFlags sourceAccess)
+		void Barrier(VkPipelineStageFlags sourceStage, VkAccessFlags sourceAccess, bool writesUniform = false)
 		{
 			VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
 			barrier.srcAccessMask = sourceAccess;
-			// Weights can be written by a device optimizer as well as by an upload.
-			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT;
+			// Only transfers and kernels that can write parameters need uniform visibility.
+			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+			if (sourceStage == VK_PIPELINE_STAGE_TRANSFER_BIT || writesUniform)
+				barrier.dstAccessMask |= VK_ACCESS_UNIFORM_READ_BIT;
 
 			vkCmdPipelineBarrier(commandBuffer, sourceStage, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier,
 				0, nullptr, 0, nullptr);

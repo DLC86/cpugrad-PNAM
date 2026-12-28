@@ -117,6 +117,8 @@ namespace gpugrad
 		}
 
 		// The loss term's weight and parameters (Supports() must be true)
+		void SetHalfAudio(bool enabled) { halfAudio = enabled; }
+
 		void SetTerm(const cpugrad::LossTerm& term)
 		{
 			weight = term.Weight;
@@ -187,7 +189,7 @@ namespace gpugrad
 					(float)(logMagWeight * ((double)n * 0.5) / (double)(res.numFrames * NumBins(res.config))), FloorPower(res.config),
 					(float)(globalScale / (double)n) };
 
-				context.Dispatch("mrstft_frame", { (uint32_t)n, (uint32_t)TwiddleTableSize, (uint32_t)res.config.WindowSize, (uint32_t)res.config.HopSize },
+				context.Dispatch("mrstft_frame", { (uint32_t)n, (uint32_t)TwiddleTableSize, (uint32_t)res.config.WindowSize, (uint32_t)res.config.HopSize, uint32_t(halfAudio) },
 					push, (uint32_t)res.numFrames, numWindows);
 			}
 
@@ -262,9 +264,9 @@ namespace gpugrad
 			if (numActive != numWindows)
 				throw std::logic_error("GpuMrStftLoss: spectral convergence needs a full mini-batch");
 
-			auto specialization = [](const Resolution& res)
+			auto specialization = [this, spectraTable](const Resolution& res)
 				{
-					return std::vector<uint32_t>{ (uint32_t)res.config.FftSize, (uint32_t)TwiddleTableSize, (uint32_t)res.config.WindowSize, (uint32_t)res.config.HopSize };
+					return std::vector<uint32_t>{ (uint32_t)res.config.FftSize, (uint32_t)TwiddleTableSize, (uint32_t)res.config.WindowSize, (uint32_t)res.config.HopSize, uint32_t(halfAudio), uint32_t(residualFft), uint32_t(spectraTable != 0) };
 				};
 
 			for (const Resolution& res : resolutions)
@@ -297,9 +299,9 @@ namespace gpugrad
 		{
 			const uint32_t numWindows = (uint32_t)context.GetNumWindows();
 
-			auto specialization = [](const Resolution& res)
+			auto specialization = [this](const Resolution& res)
 				{
-					return std::vector<uint32_t>{ (uint32_t)res.config.FftSize, (uint32_t)TwiddleTableSize, (uint32_t)res.config.WindowSize, (uint32_t)res.config.HopSize };
+					return std::vector<uint32_t>{ (uint32_t)res.config.FftSize, (uint32_t)TwiddleTableSize, (uint32_t)res.config.WindowSize, (uint32_t)res.config.HopSize, uint32_t(residualFft) };
 				};
 
 			for (const Resolution& res : resolutions)
@@ -322,6 +324,7 @@ namespace gpugrad
 		static constexpr size_t NumResolutions = 3;		// NUM_RESOLUTIONS in mrstft_overlap_add.comp
 		static constexpr size_t TwiddleTableSize = 2048;	// the largest FFT size the kernels support
 		bool residualFft = false;
+		bool halfAudio = true;
 
 		struct Resolution
 		{
