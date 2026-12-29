@@ -100,14 +100,21 @@ if (GPUGRAD_BUILD)
 
 	set(GPUGRAD_SPIRV)
 
+	# Conventional convolutions use the exact upstream sources and common ABI.
+	# Packed/cooperative variants below retain the independently optimized shaders.
 	foreach(shader IN LISTS GPUGRAD_SHADERS)
 		set(source ${GPUGRAD_SHADER_DIR}/${shader}.comp)
+		set(shader_includes -I ${GPUGRAD_SHADER_DIR})
+		if(shader STREQUAL "conv_forward" OR shader STREQUAL "conv_input_grad")
+			set(source ${GPUGRAD_SHADER_DIR}/reference/${shader}.comp)
+			set(shader_includes -I ${GPUGRAD_SHADER_DIR}/reference -I ${GPUGRAD_SHADER_DIR})
+		endif()
 		set(output ${GPUGRAD_SPIRV_DIR}/${shader}.spv.inc)
 
 		add_custom_command(
 			OUTPUT ${output}
-			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -I ${GPUGRAD_SHADER_DIR} -o ${output} ${source}
-			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl ${GPUGRAD_SHADER_DIR}/fft.glsl
+			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num ${shader_includes} -o ${output} ${source}
+			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/reference/common.glsl ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl ${GPUGRAD_SHADER_DIR}/fft.glsl
 			COMMENT "Compiling ${shader}.comp")
 
 		list(APPEND GPUGRAD_SPIRV ${output})
@@ -128,12 +135,17 @@ if (GPUGRAD_BUILD)
 	# 16-bit builds of the kernels that read or write activations and layer gradients (GpuTrainingContext::SetHalfMemory())
 	foreach(shader IN ITEMS activation conv_forward conv_input_grad conv_weight_grad elementwise)
 		set(source ${GPUGRAD_SHADER_DIR}/${shader}.comp)
+		set(shader_includes -I ${GPUGRAD_SHADER_DIR})
+		if(shader STREQUAL "conv_forward" OR shader STREQUAL "conv_input_grad")
+			set(source ${GPUGRAD_SHADER_DIR}/reference/${shader}.comp)
+			set(shader_includes -I ${GPUGRAD_SHADER_DIR}/reference -I ${GPUGRAD_SHADER_DIR})
+		endif()
 		set(output ${GPUGRAD_SPIRV_DIR}/${shader}_h16.spv.inc)
 
 		add_custom_command(
 			OUTPUT ${output}
-			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -DHALF -I ${GPUGRAD_SHADER_DIR} -o ${output} ${source}
-			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl
+			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -DHALF ${shader_includes} -o ${output} ${source}
+			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/reference/common.glsl ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl
 			COMMENT "Compiling ${shader}.comp (16-bit)")
 
 		list(APPEND GPUGRAD_SPIRV ${output})
