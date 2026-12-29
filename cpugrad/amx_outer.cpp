@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 // AMX-BF16 weight-gradient outer products, using two BF16 terms per FP32
 // operand and all four cross-products. No AMX instructions until per-thread
 // OS permission succeeds. Keeps the original FP32 SIMD fallback.

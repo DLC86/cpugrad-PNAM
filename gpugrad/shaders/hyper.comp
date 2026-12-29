@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-FileCopyrightText: 2026 IllusionFpv and DLC86 contributors
+// SPDX-License-Identifier: MIT
 // HyperA2/FiLM conditioner passes adapted from ParaNAM's former Vulkan A2
 // engine. Addresses are float offsets in gpugrad's shared arena.
 #version 460

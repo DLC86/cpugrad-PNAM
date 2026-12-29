@@ -37,6 +37,8 @@ set(SOURCES
 	cpugrad/GraphCpu.h
 	cpugrad/FftConv1D.h
 	cpugrad/ImpulseResponse.h
+	cpugrad/DirectTrainableFir.h
+	cpugrad/PnamA2.h
 	cpugrad/PaddedWeights.h
 	cpugrad/OuterProduct.h
 	cpugrad/Loss.h
@@ -92,7 +94,7 @@ if (GPUGRAD_BUILD)
 
 	set(GPUGRAD_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/gpugrad/shaders)
 	set(GPUGRAD_SPIRV_DIR ${CMAKE_CURRENT_BINARY_DIR}/gpugrad-spirv)
-	set(GPUGRAD_SHADERS activation adam_update conv_forward conv_input_grad conv_weight_grad elementwise fft_forward fft_inverse gather_windows hyper mse_loss waveform_loss level_loss parametric_norm resident_weights trainable_fir mrstft_frame mrstft_overlap_add mrstft_spectra mrstft_norms mrstft_gradient reduce_partials)
+	set(GPUGRAD_SHADERS activation adam_update conv_forward conv_input_grad conv_weight_grad elementwise fft_forward fft_inverse gather_windows hyper mse_loss waveform_loss parametric_norm resident_weights trainable_fir mrstft_frame mrstft_overlap_add mrstft_spectra mrstft_norms mrstft_gradient reduce_partials)
 
 	file(MAKE_DIRECTORY ${GPUGRAD_SPIRV_DIR})
 
@@ -169,6 +171,30 @@ if (GPUGRAD_BUILD)
 		file(REMOVE ${GPUGRAD_SPIRV_DIR}/conv_forward_coop.spv.inc
 			${GPUGRAD_SPIRV_DIR}/conv_input_grad_coop.spv.inc)
 	endif()
+
+	# Optional application-owned shader extensions. cpugrad does not ship their
+	# sources or binary words by default; the consumer supplies explicit paths.
+	set(CPUGRAD_EXTERNAL_SHADERS "" CACHE STRING "Additional compute shader source paths")
+	file(WRITE ${GPUGRAD_SPIRV_DIR}/external_shader_arrays.inc "")
+	file(WRITE ${GPUGRAD_SPIRV_DIR}/external_shader_lookup.inc "")
+	set(external_names "")
+	foreach(source IN LISTS CPUGRAD_EXTERNAL_SHADERS)
+		get_filename_component(source "${source}" ABSOLUTE)
+		get_filename_component(shader "${source}" NAME_WE)
+		if(NOT EXISTS "${source}" OR NOT shader MATCHES "^[A-Za-z_][A-Za-z0-9_]*$" OR shader IN_LIST GPUGRAD_SHADERS OR shader IN_LIST external_names)
+			message(FATAL_ERROR "Invalid or duplicate external gpugrad shader: ${source}")
+		endif()
+		list(APPEND external_names "${shader}")
+		set(output ${GPUGRAD_SPIRV_DIR}/external_${shader}.spv.inc)
+		add_custom_command(
+			OUTPUT ${output}
+			COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=num -I ${GPUGRAD_SHADER_DIR} -o ${output} ${source}
+			DEPENDS ${source} ${GPUGRAD_SHADER_DIR}/common.glsl ${GPUGRAD_SHADER_DIR}/weights.glsl ${GPUGRAD_SHADER_DIR}/fft.glsl
+			COMMENT "Compiling application shader ${shader}.comp")
+		list(APPEND GPUGRAD_SPIRV ${output})
+		file(APPEND ${GPUGRAD_SPIRV_DIR}/external_shader_arrays.inc "inline constexpr uint32_t external_${shader}[] = {\n#include \"external_${shader}.spv.inc\"\n};\n")
+		file(APPEND ${GPUGRAD_SPIRV_DIR}/external_shader_lookup.inc "if (name == \"${shader}\") return {spirv::external_${shader}, std::size(spirv::external_${shader})};\n")
+	endforeach()
 
 	add_custom_target(gpugrad-shaders DEPENDS ${GPUGRAD_SPIRV})
 

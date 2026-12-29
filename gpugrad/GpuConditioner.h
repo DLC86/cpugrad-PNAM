@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 // ParaNAM HyperA2 and FiLM on the gpugrad training context.
 #pragma once
 

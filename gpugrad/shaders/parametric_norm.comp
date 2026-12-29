@@ -1,5 +1,5 @@
 #version 460
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 #define LOCAL_SIZE 256
 #include "common.glsl"
 layout(push_constant) uniform Push { uint base, baseCount, net, netCount, result; } p;
