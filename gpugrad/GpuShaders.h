@@ -114,6 +114,9 @@ namespace gpugrad
 		inline constexpr uint32_t parametric_norm[] = {
 #include "parametric_norm.spv.inc"
 		};
+		inline constexpr uint32_t level_loss[] = {
+#include "level_loss.spv.inc"
+		};
 #include "external_shader_arrays.inc"
 
 		inline constexpr uint32_t waveform_loss_reference[] = {
@@ -193,6 +196,7 @@ namespace gpugrad
 		GPUGRAD_SHADER(mse_loss_reference)
 		GPUGRAD_SHADER(waveform_loss)
 		GPUGRAD_SHADER(waveform_loss_reference)
+		GPUGRAD_SHADER(level_loss)
 #include "external_shader_lookup.inc"
 		GPUGRAD_SHADER(parametric_norm)
 		GPUGRAD_SHADER(resident_weights)
