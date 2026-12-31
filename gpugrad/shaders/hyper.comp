@@ -32,6 +32,38 @@ vec2 activation(float x, float code) {
     return vec2(0.0);
 }
 
+// Each hidden layer's coefficient vector follows its bias. Return value,
+// input derivative, and partial derivative for the requested coefficient.
+vec3 learned(float x, float code, uint at, uint j) {
+    float a=arena[at];
+    if(code==-9.0) return vec3(x>0.0?x:a*x,x>0.0?1.0:a,x>0.0?0.0:x);
+    if(code==-10.0 || code==-11.0 || code==-12.0) {
+        float raw=code==-12.0?arena[at+1u]:a;
+        float b=.1+softplus(raw), db=sigmoidStable(raw);
+        if(code==-10.0) {
+            float s=sigmoidStable(b*x), q=s*(1.0-s);
+            return vec3(x*s,s+b*x*q,x*x*q*db);
+        }
+        if(code==-11.0) {
+            float y=softplus(b*x)/b, q=sigmoidStable(b*x);
+            return vec3(y,q,(x*q-y)*db/b);
+        }
+        float t=tanh(b*x), q=1.0-t*t;
+        return vec3(a*t,a*b*q,j==0u?t:a*x*q*db);
+    }
+    if(code==-13.0) {
+        float c=arena[at+2u], d=1.0+abs(c)*x*x, y=(a*x+arena[at+1u])/d;
+        return vec3(y,(a-y*2.0*abs(c)*x)/d,j==0u?x/d:j==1u?1.0/d:-y*sign(c)*x*x/d);
+    }
+    float y=x, dx=1.0;
+    for(uint k=0u;k<5u;++k) {
+        float z=x-(float(k)-2.0);
+        y+=arena[at+k]*max(z,0.0);
+        if(z>0.0) dx+=arena[at+k];
+    }
+    return vec3(y,dx,max(x-(float(j)-2.0),0.0));
+}
+
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (MODE == 0) { // dense layer: y[n] = P[n,k] x + bias; activate when e != 0
@@ -39,7 +71,12 @@ void main() {
         float v = arena[p.b + i];
         for (uint j = 0; j < p.k; j++) v += arena[p.a + i * p.k + j] * arena[p.c + j];
         if (p.e != 0u) {
-            if (p.slope < 0.0) {
+            if (p.slope <= -9.0) {
+                vec3 r=learned(v,p.slope,p.b+p.n,0u);
+                arena[p.e-1u+i+p.n]=v;
+                arena[p.e-1u+i]=r.y;
+                v=r.x;
+            } else if (p.slope < 0.0) {
                 vec2 pair = activation(v,p.slope);
                 v = pair.x;
                 arena[p.e - 1u + i] = pair.y;
@@ -85,7 +122,16 @@ void main() {
             if (lane < w) sums[lane] += sums[lane + w];
             barrier();
         }
-        if (lane == 0) arena[p.d + input_] = sums[0] * (p.slope < 0.0 ? arena[p.c + input_] : (arena[p.c + input_] > 0.0 ? 1.0 : p.slope));
+        if (lane == 0) {
+            if(p.e!=0u) arena[p.e+input_]=sums[0];
+            arena[p.d + input_] = sums[0] * (p.slope < 0.0 ? arena[p.c + input_] : (arena[p.c + input_] > 0.0 ? 1.0 : p.slope));
+        }
+    } else if (MODE == 11) { // layer-shared activation coefficient gradients
+        if(i>=p.k) return;
+        float g=0.0;
+        for(uint j=0u;j<p.n;++j)
+            g+=arena[p.a+j]*learned(arena[p.c+j],p.slope,p.b,i).z;
+        arena[p.d+i]=g;
     } else if (MODE == 9) { // FiLM coefficient gradients; one workgroup per coefficient
         uint slot = gl_WorkGroupID.y, lane = gl_LocalInvocationID.x;
         float g = 0.0;
