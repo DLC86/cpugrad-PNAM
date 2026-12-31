@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 DLC86 contributors
+SPDX-License-Identifier: MIT
+-->
+
 # ParaNAM additions
 
 The MIT license applies to the ParaNAM additions in this tree, including the AMX helper, direct causal FIR, generic resident parameter/gradient operations, A2 model topology, and GPU conditioner. The A2 topology is based on the MIT ParaNAM model definition at [f1fc317e](https://github.com/DLC86/ParaNAM-Trainer/tree/f1fc317e).

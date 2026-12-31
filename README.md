@@ -208,3 +208,7 @@ For a complete application, see [nam-cpu-trainer](https://github.com/mikeoliphan
 cpugrad is still under development, and its API may change, so pin the version you use (a submodule does this).
 
 The goal is for the library to be general purpose, but some things are still hard-coded that should be configurable. If you run into one, please open an issue.
+
+## ParaNAM provenance
+
+See [PNAM-provenance.md](PNAM-provenance.md) for attribution and licensing notes for the ParaNAM additions.

@@ -9,3 +9,34 @@ version = 1
 path = ["**/.gitignore", "**/.gitmodules", "**/*.md", "**/README*"]
 SPDX-FileCopyrightText = "2026 Mike Oliphant <oliphant@nostatic.org>"
 SPDX-License-Identifier = "MIT"
+
+# PNAM additions: retain the source files and reference shader variants
+# byte-for-byte; annotate the missing copyright metadata out of line.
+[[annotations]]
+path = [
+    "cpugrad/amx_outer.cpp",
+    "cpugrad/amx_outer.h",
+    "gpugrad/GpuAdam.h",
+    "gpugrad/GpuConditioner.h",
+    "gpugrad/shaders/adam_update.comp",
+    "gpugrad/shaders/parametric_norm.comp",
+    "gpugrad/shaders/resident_weights.comp",
+    "gpugrad/shaders/trainable_fir.comp",
+]
+SPDX-FileCopyrightText = "2026 DLC86 contributors"
+SPDX-License-Identifier = "MIT"
+
+# Original MR-STFT and waveform loss kernels came from IllusionFpv's
+# 2ed3415; PNAM extends them and retains unmodified reference variants.
+[[annotations]]
+path = [
+    "gpugrad/shaders/mrstft_gradient.comp",
+    "gpugrad/shaders/mrstft_norms.comp",
+    "gpugrad/shaders/mrstft_spectra.comp",
+    "gpugrad/shaders/waveform_loss.comp",
+    "gpugrad/shaders/reference/mrstft_gradient.comp",
+    "gpugrad/shaders/reference/mrstft_spectra.comp",
+    "gpugrad/shaders/reference/waveform_loss.comp",
+]
+SPDX-FileCopyrightText = ["2026 IllusionFpv", "2026 DLC86 contributors"]
+SPDX-License-Identifier = "MIT"
