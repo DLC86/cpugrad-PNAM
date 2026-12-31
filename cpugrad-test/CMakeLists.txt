@@ -5,6 +5,14 @@
 add_executable(conditioner-activation-test ConditionerActivationTest.cpp)
 target_include_directories(conditioner-activation-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../cpugrad")
 add_test(NAME conditioner-activation-test COMMAND conditioner-activation-test)
+add_executable(pnam-primitives-test PnamPrimitivesTest.cpp)
+target_include_directories(pnam-primitives-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../cpugrad")
+if(MSVC)
+    target_compile_options(pnam-primitives-test PRIVATE /fp:precise)
+else()
+    target_compile_options(pnam-primitives-test PRIVATE -ffp-contract=off)
+endif()
+add_test(NAME pnam-primitives-test COMMAND pnam-primitives-test)
 
 # Trains small models from start to finish
 add_executable(train-test TrainTest.cpp GraphTestModels.h)

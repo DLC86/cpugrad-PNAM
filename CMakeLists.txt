@@ -26,6 +26,12 @@ set(SOURCES
 	cpugrad/BackpropModel.h
 	cpugrad/Activation.h
 	cpugrad/ConditionerActivation.h
+	cpugrad/PnamChecks.h
+	cpugrad/PnamWaveformLoss.h
+	cpugrad/PnamAdam.h
+	cpugrad/PnamBatchMrStft.h
+	cpugrad/FftTrainableFir.h
+	cpugrad/TrainingParameterGroup.h
 	cpugrad/Dense.h
 	cpugrad/Conv1D.h
 	cpugrad/CpuBackend.h
@@ -219,6 +225,7 @@ if (GPUGRAD_BUILD)
 		gpugrad/GpuSpan.h
 		gpugrad/GpuArena.h
 		gpugrad/GpuAdam.h
+		gpugrad/GpuAdamSession.h
 		gpugrad/GpuConditioner.h
 		gpugrad/GpuContext.h
 		gpugrad/GpuOps.h

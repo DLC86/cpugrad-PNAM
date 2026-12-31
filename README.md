@@ -214,3 +214,7 @@ The goal is for the library to be general purpose, but some things are still har
 See [PNAM-provenance.md](PNAM-provenance.md) for attribution and licensing notes for the ParaNAM additions.
 
 The standalone CPU conditioner activation API is available in `cpugrad/ConditionerActivation.h` (MIT). It provides code validation, fixed activation values and input derivatives, and learned activation values, input derivatives, coefficient counts and coefficient gradients. Its codes and coefficient ordering match the Vulkan conditioner. It is independent of PNAM-Engine and does not include that engine's GPL CPU MLP. See [PNAM provenance](PNAM-provenance.md).
+
+### Reusable ParaNAM training primitives
+
+The MIT headers `PnamAdam.h`, `PnamWaveformLoss.h`, `PnamBatchMrStft.h`, `FftTrainableFir.h`, `TrainingParameterGroup.h` and `gpugrad/GpuAdamSession.h` expose independent optimizer, loss, spectral cache, FIR and parameter/session helpers, without a PNAM-Engine dependency. See [PNAM provenance](PNAM-provenance.md) for attribution and the distinction from the existing generic cpugrad optimizers and MR-STFT.
