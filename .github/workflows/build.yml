@@ -33,6 +33,7 @@ jobs:
       run: |
         cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE
         cmake --build . --config $BUILD_TYPE -j4
+        ctest -C $BUILD_TYPE -R "^conditioner-activation-test$" --output-on-failure --no-tests=error
         
   build-windows:
     name: Build Windows
@@ -47,6 +48,7 @@ jobs:
       run: |
         cmake.exe -G "Visual Studio 18 2026" -A x64 ..
         cmake --build . --config=release -j4
+        ctest -C Release -R "^conditioner-activation-test$" --output-on-failure --no-tests=error
 
   build-mac-arm64:
     name: Build Mac arm64
@@ -61,3 +63,4 @@ jobs:
       run: |
         cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_OSX_ARCHITECTURES="arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET="13.3"
         cmake --build . --config $BUILD_TYPE -j4
+        ctest -C $BUILD_TYPE -R "^conditioner-activation-test$" --output-on-failure --no-tests=error

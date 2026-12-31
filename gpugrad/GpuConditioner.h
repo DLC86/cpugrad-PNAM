@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "ConditionerActivation.h"
 #include "GpuContext.h"
 #include "GpuAdam.h"
 
@@ -31,7 +32,7 @@ public:
           layerOffsets(makeLayerOffsets(widths, slope)) {
         require(count > 0 && widths.size() >= 2 && widths.size() <= 9,
                 "GPU conditioner needs a non-empty A2 vector and 1-8 layers");
-        require(std::isfinite(slope) && (slope >= 0.f || (slope >= -14.f && std::floor(slope) == slope)),
+        require(cpugrad::conditioner::validCode(slope),
                 "GPU conditioner has an invalid activation code");
         base = context.AllocateParameters(size_t(count));
         dBase = context.AllocateParameters(size_t(count));
@@ -46,7 +47,7 @@ public:
         for (size_t i = 1; i + 1 < widths.size(); ++i)
         {
             gh[i] = arena.Allocate(size_t(widths[i]));
-            if (slope < 0.f) derivatives[i] = arena.Allocate(size_t(widths[i]) * (learnedCount(slope) ? 3 : 1));
+            if (slope < 0.f) derivatives[i] = arena.Allocate(size_t(widths[i]) * (cpugrad::conditioner::learnedCount(slope) ? 3 : 1));
         }
         controls = h.front();
         anchored = arena.Allocate(size_t(widths.back()));
@@ -316,15 +317,6 @@ private:
 
     struct Push { uint32_t a, b, c, d, e, n, k; float slope; };
 
-    static int learnedCount(float code) {
-        switch (int(code)) {
-        case -9: case -10: case -11: return 1;
-        case -12: return 2;
-        case -13: return 3;
-        case -14: return 5;
-        default: return 0;
-        }
-    }
     static size_t parameterCount(const std::vector<int>& widths, float slope) {
         require(widths.size() >= 2 && widths.size() <= 9,
                 "GPU conditioner needs 1-8 layers");
@@ -332,7 +324,7 @@ private:
         for (int width : widths)
             require(width > 0 && width <= 65535, "GPU conditioner layer width is invalid");
         for (size_t i = 0; i + 1 < widths.size(); ++i)
-            result += size_t(widths[i + 1]) * size_t(widths[i]) + size_t(widths[i + 1]) + (i+2<widths.size()?learnedCount(slope):0);
+            result += size_t(widths[i + 1]) * size_t(widths[i]) + size_t(widths[i + 1]) + (i+2<widths.size()?cpugrad::conditioner::learnedCount(slope):0);
         return result;
     }
     static size_t parameterCapacity(int count, size_t net) {
@@ -342,13 +334,13 @@ private:
     static size_t arenaCapacity(int count, const std::vector<int>& widths, float slope) {
         require(count > 0 && !widths.empty(), "GPU conditioner arena has invalid dimensions");
         size_t total = 16384 + size_t(count) * 14 + size_t(widths.back()) * 12 + 2 * parameterCount(widths, slope);
-        for (int width : widths) total += size_t(width) * (learnedCount(slope)?6:4);
+        for (int width : widths) total += size_t(width) * (cpugrad::conditioner::learnedCount(slope)?6:4);
         return total;
     }
     static std::vector<size_t> makeLayerOffsets(const std::vector<int>& widths, float slope) {
         std::vector<size_t> result(widths.size() - 1);
         for (size_t i = 1; i < widths.size() - 1; ++i)
-            result[i] = result[i - 1] + size_t(widths[i]) * widths[i - 1] + widths[i] + learnedCount(slope);
+            result[i] = result[i - 1] + size_t(widths[i]) * widths[i - 1] + widths[i] + cpugrad::conditioner::learnedCount(slope);
         return result;
     }
     template <typename HyperTarget>
@@ -400,7 +392,7 @@ private:
                      gpugrad::NumGroups(size_t(widths[l + 1]) * widths[l] + widths[l + 1]), 1);
             if (l > 0) {
                 const auto n = uint32_t(widths[l]);
-                const auto nc = uint32_t(learnedCount(slope));
+                const auto nc = uint32_t(cpugrad::conditioner::learnedCount(slope));
                 const auto raw = nc ? derivatives[l]+2*n : 0u;
                 dispatch(5, push(gradient, weightAt, slope < 0.f ? derivatives[l] : h[l], gh[l], raw,
                                  uint32_t(widths[l + 1]), n, slope), 1, n);

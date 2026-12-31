@@ -25,6 +25,7 @@ set(SOURCES
 	cpugrad/ModelTrainer.h
 	cpugrad/BackpropModel.h
 	cpugrad/Activation.h
+	cpugrad/ConditionerActivation.h
 	cpugrad/Dense.h
 	cpugrad/Conv1D.h
 	cpugrad/CpuBackend.h
@@ -256,5 +257,6 @@ if (GPUGRAD_BUILD)
 endif()
 
 if (CPUGRAD_BUILD_TESTS)
+	enable_testing()
 	add_subdirectory(cpugrad-test cpugrad-test)
 endif()

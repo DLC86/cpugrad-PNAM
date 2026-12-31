@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
 # SPDX-License-Identifier: MIT
 
+# Independent MIT CPU activation and coefficient-gradient contracts.
+add_executable(conditioner-activation-test ConditionerActivationTest.cpp)
+target_include_directories(conditioner-activation-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../cpugrad")
+add_test(NAME conditioner-activation-test COMMAND conditioner-activation-test)
+
 # Trains small models from start to finish
 add_executable(train-test TrainTest.cpp GraphTestModels.h)
 target_link_libraries(train-test PRIVATE cpugrad)
