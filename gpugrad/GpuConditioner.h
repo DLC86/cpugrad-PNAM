@@ -31,8 +31,8 @@ public:
           layerOffsets(makeLayerOffsets(widths)) {
         require(count > 0 && widths.size() >= 2 && widths.size() <= 9,
                 "GPU conditioner needs a non-empty A2 vector and 1-8 layers");
-        require(std::isfinite(slope) && slope >= 0.f,
-                "GPU conditioner has an invalid activation slope");
+        require(std::isfinite(slope) && (slope >= 0.f || (slope >= -8.f && std::floor(slope) == slope)),
+                "GPU conditioner has an invalid activation code");
         base = context.AllocateParameters(size_t(count));
         dBase = context.AllocateParameters(size_t(count));
         net = context.AllocateParameters(netCount);
@@ -42,8 +42,12 @@ public:
         for (size_t i = 0; i < widths.size(); ++i)
             h.push_back(arena.Allocate(size_t(widths[i])));
         gh.assign(widths.size(), 0);
+        derivatives.assign(widths.size(), 0);
         for (size_t i = 1; i + 1 < widths.size(); ++i)
+        {
             gh[i] = arena.Allocate(size_t(widths[i]));
+            if (slope < 0.f) derivatives[i] = arena.Allocate(size_t(widths[i]));
+        }
         controls = h.front();
         anchored = arena.Allocate(size_t(widths.back()));
         gradDelta = arena.Allocate(size_t(widths.back()));
@@ -329,7 +333,7 @@ private:
     static size_t arenaCapacity(int count, const std::vector<int>& widths) {
         require(count > 0 && !widths.empty(), "GPU conditioner arena has invalid dimensions");
         size_t total = 16384 + size_t(count) * 14 + size_t(widths.back()) * 12 + 2 * parameterCount(widths);
-        for (int width : widths) total += size_t(width) * 3;
+        for (int width : widths) total += size_t(width) * 4;
         return total;
     }
     static std::vector<size_t> makeLayerOffsets(const std::vector<int>& widths) {
@@ -370,7 +374,7 @@ private:
             const uint32_t weightAt = net.offset + uint32_t(layerOffsets[l]);
             const uint32_t biasAt = weightAt + uint32_t(size_t(widths[l]) * widths[l + 1]);
             dispatch(0, push(weightAt, biasAt, h[l], h[l + 1],
-                             l + 1 < layers ? 1u : 0u,
+                             l + 1 < layers ? (slope < 0.f ? derivatives[l+1] + 1u : 1u) : 0u,
                              uint32_t(widths[l + 1]), uint32_t(widths[l]), slope),
                      gpugrad::NumGroups(size_t(widths[l + 1])), 1);
         }
@@ -386,7 +390,7 @@ private:
                              uint32_t(widths[l + 1]), uint32_t(widths[l])),
                      gpugrad::NumGroups(size_t(widths[l + 1]) * widths[l] + widths[l + 1]), 1);
             if (l > 0)
-                dispatch(5, push(gradient, weightAt, h[l], gh[l], 0,
+                dispatch(5, push(gradient, weightAt, slope < 0.f ? derivatives[l] : h[l], gh[l], 0,
                                  uint32_t(widths[l + 1]), uint32_t(widths[l]), slope),
                          1, uint32_t(widths[l]));
         }
@@ -400,7 +404,7 @@ private:
     gpugrad::GpuTrainingContext context;
     std::vector<size_t> layerOffsets;
     gpugrad::GpuParameters base, dBase, net, dNet;
-    std::vector<uint32_t> h, gh;
+    std::vector<uint32_t> h, gh, derivatives;
     uint32_t controls = 0, anchored = 0, gradDelta = 0, gradCoefficients = 0;
     uint32_t scratchGradient = 0, normOffset = 0;
     bool preparedResident = false;
