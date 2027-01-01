@@ -14,6 +14,14 @@ else()
 endif()
 add_test(NAME pnam-primitives-test COMMAND pnam-primitives-test)
 
+# Portable worker pool lifecycle and barrier contract.
+find_package(Threads REQUIRED)
+add_executable(worker-pool-test WorkerPoolTest.cpp)
+target_include_directories(worker-pool-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../cpugrad")
+target_link_libraries(worker-pool-test PRIVATE Threads::Threads)
+add_test(NAME worker-pool-test COMMAND worker-pool-test)
+set_tests_properties(worker-pool-test PROPERTIES TIMEOUT 30)
+
 # Trains small models from start to finish
 add_executable(train-test TrainTest.cpp GraphTestModels.h)
 target_link_libraries(train-test PRIVATE cpugrad)

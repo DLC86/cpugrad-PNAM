@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
-#include <stop_token>
 #include <thread>
 #include <vector>
 
@@ -29,24 +28,35 @@ namespace cpugrad
 			{
 				threads.reserve(workers.size());
 
-				for (size_t w = 0; w < workers.size(); w++)
+				try
 				{
-					threads.emplace_back([this, &worker = *workers[w], w](std::stop_token stop)
+					for (size_t w = 0; w < workers.size(); w++)
 					{
-						worker.PinThread();
-
-						while (true)
+						threads.emplace_back([this, &worker = *workers[w], w]()
 						{
-							startBarrier.arrive_and_wait();
+							worker.PinThread();
 
-							if (stop.stop_requested())
-								break;
+							while (true)
+							{
+								startBarrier.arrive_and_wait();
 
-							task(worker, w);
+								if (stopping)
+									break;
 
-							finishBarrier.arrive_and_wait();
-						}
-					});
+								task(worker, w);
+
+								finishBarrier.arrive_and_wait();
+							}
+						});
+					}
+				}
+				catch (...)
+				{
+					// If thread creation fails, drop the unstarted participants and release the others.
+					for (size_t w = threads.size(); w < workers.size(); ++w)
+						startBarrier.arrive_and_drop();
+					StopThreads();
+					throw;
 				}
 			}
 
@@ -59,14 +69,7 @@ namespace cpugrad
 				if (running)
 					Wait();
 
-				// Release the threads from their start barrier with the stop flag set, so they exit. The jthreads then
-				// join as they're destroyed, before the barriers and the task (declared before them).
-				for (auto& t : threads)
-				{
-					t.request_stop();
-				}
-
-				startBarrier.arrive_and_wait();
+				StopThreads();
 			}
 
 			size_t GetNumWorkers() const
@@ -101,10 +104,21 @@ namespace cpugrad
 			}
 
 		private:
+			// The start barrier publishes the shutdown flag just as it publishes the next task.
+			// Use std::thread rather than jthread/stop_token, which older Apple libc++ lacks.
+			void StopThreads()
+			{
+				stopping = true;
+				startBarrier.arrive_and_wait();
+				for (auto& t : threads)
+					t.join();
+			}
+
 			Task task;
 			std::barrier<> startBarrier;
 			std::barrier<> finishBarrier;
 			bool running = false;	// between Start() and Wait()
-			std::vector<std::jthread> threads;
+			bool stopping = false;
+			std::vector<std::thread> threads;
 	};
 }
