@@ -136,12 +136,14 @@ inline void waveform_coefficients(const float* targets, int batch, int frames,
             power[w] = p;
             eligible += !isSynthetic(w) && p >= floorPower;
         }
-        require_argument(eligible > 0, "segment ESR: no window above the RMS floor");
+        // An all-ineligible real batch has zero ESR gradient; a mute-only
+        // batch still has its ordinary MSE gradient. No zero denominator.
+        const int divisor = std::max(1, eligible);
         for (int w = 0; w < batch; w++) {
             float& c0 = coeffs[w * kLossCoefficientCount];
             if (isSynthetic(w)) c0 = float(2.0 / (double(batch) * frames));
             else if (power[w] >= floorPower)
-                c0 = float(2.0 / (power[w] + 1e-12) / eligible);
+                c0 = float(2.0 / (power[w] + 1e-12) / divisor);
         }
         return;
     }

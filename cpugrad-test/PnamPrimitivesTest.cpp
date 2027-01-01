@@ -43,6 +43,12 @@ int main() {
     waveform_coefficients(target,1,3,&settings,nullptr,nullptr,coeff);
     waveform_gradient(pred,target,3,coeff,grad);
     CHECK(grad[0]==coeff[0] && grad[1]==-coeff[0] && grad[2]==0);
+    settings.mode=Loss_SEGMENT_ESR; settings.segment_esr_min_rms_db=-58.;
+    float silence[3]{}; uint8_t muted[]{1};
+    waveform_coefficients(silence,1,3,&settings,nullptr,nullptr,coeff);
+    CHECK(coeff[0]==0.f);
+    waveform_coefficients(silence,1,3,&settings,nullptr,muted,coeff);
+    CHECK(std::abs(coeff[0]-2.f/3.f)<1e-7f);
     double scales[2]; capture_loss_scales(target,3,0,1,0,0,0,0,scales);
     CHECK(scales[0]==1 && scales[1]==1);
     float x[]{1,2,3,4,5}, h[]{.2f,-.3f}, y[3]{}, direct[3]{}, dx[5]{}, dxRef[5]{}, dh[2]{}, dhRef[2]{};
