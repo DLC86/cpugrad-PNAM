@@ -7,7 +7,6 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
-#include <format>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -16,6 +15,7 @@
 #include <vector>
 
 #include "Loss.h"
+#include "LossNumberFormat.h"
 #include "MrStft.h"
 
 // Loss configuration from a string, e.g. "mse:1,mrstft:0.0005:sc=0:logmag=1:floor=-300"
@@ -124,19 +124,6 @@ namespace cpugrad
 			return value;
 		}
 
-		// Short %g-style form that reads back as the same value (so 0.0005 prints as "0.0005" and -90 as "-90", not "-9e+01")
-		inline std::string FormatNumber(double value)
-		{
-			for (int precision = 6; precision < 17; precision++)
-			{
-				std::string str = std::format("{:.{}g}", value, precision);
-
-				if (std::strtod(str.c_str(), nullptr) == value)
-					return str;
-			}
-
-			return std::format("{:.17g}", value);
-		}
 
 		inline std::string LossTypeNames()
 		{

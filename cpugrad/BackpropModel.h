@@ -6,7 +6,6 @@
 #include <array>
 #include <random>
 #include <vector>
-#include <format>
 #include "ChannelBuffer.h"
 #include "MatMul.h"
 #include "Optimizer.h"

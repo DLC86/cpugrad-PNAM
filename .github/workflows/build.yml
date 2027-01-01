@@ -33,7 +33,7 @@ jobs:
       run: |
         cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE
         cmake --build . --config $BUILD_TYPE -j4
-        ctest -C $BUILD_TYPE -R "^(conditioner-activation-test|pnam-primitives-test|worker-pool-test)$" --output-on-failure --no-tests=error
+        ctest -C $BUILD_TYPE -R "^(conditioner-activation-test|pnam-primitives-test|worker-pool-test|loss-number-format-test)$" --output-on-failure --no-tests=error
         
   build-windows:
     name: Build Windows
@@ -48,7 +48,7 @@ jobs:
       run: |
         cmake.exe -G "Visual Studio 18 2026" -A x64 ..
         cmake --build . --config=release -j4
-        ctest -C Release -R "^(conditioner-activation-test|pnam-primitives-test|worker-pool-test)$" --output-on-failure --no-tests=error
+        ctest -C Release -R "^(conditioner-activation-test|pnam-primitives-test|worker-pool-test|loss-number-format-test)$" --output-on-failure --no-tests=error
 
   build-mac-arm64:
     name: Build Mac arm64
@@ -63,7 +63,7 @@ jobs:
       run: |
         cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_OSX_ARCHITECTURES="arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET="13.3"
         cmake --build . --config $BUILD_TYPE -j4
-        ctest -C $BUILD_TYPE -R "^(conditioner-activation-test|pnam-primitives-test|worker-pool-test)$" --output-on-failure --no-tests=error
+        ctest -C $BUILD_TYPE -R "^(conditioner-activation-test|pnam-primitives-test|worker-pool-test|loss-number-format-test)$" --output-on-failure --no-tests=error
 
   worker-pool-macos:
     name: Worker pool macOS (${{ matrix.os }})
@@ -80,8 +80,10 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
     steps:
       - uses: actions/checkout@v4
-      - name: Compile and exercise the portable worker pool
+      - name: Compile and exercise the portable worker pool and loss formatting
         timeout-minutes: 2
         run: |
           clang++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -Icpugrad cpugrad-test/WorkerPoolTest.cpp -o "$RUNNER_TEMP/worker-pool-test"
           "$RUNNER_TEMP/worker-pool-test"
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror -Icpugrad cpugrad-test/LossNumberFormatTest.cpp -o "$RUNNER_TEMP/loss-number-format-test"
+          "$RUNNER_TEMP/loss-number-format-test"

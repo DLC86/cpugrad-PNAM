@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <thread>
 #include <barrier>

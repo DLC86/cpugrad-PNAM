@@ -22,6 +22,11 @@ target_link_libraries(worker-pool-test PRIVATE Threads::Threads)
 add_test(NAME worker-pool-test COMMAND worker-pool-test)
 set_tests_properties(worker-pool-test PROPERTIES TIMEOUT 30)
 
+# Loss specification formatting must not require Apple's newer std::format.
+add_executable(loss-number-format-test LossNumberFormatTest.cpp)
+target_include_directories(loss-number-format-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../cpugrad")
+add_test(NAME loss-number-format-test COMMAND loss-number-format-test)
+
 # Trains small models from start to finish
 add_executable(train-test TrainTest.cpp GraphTestModels.h)
 target_link_libraries(train-test PRIVATE cpugrad)
