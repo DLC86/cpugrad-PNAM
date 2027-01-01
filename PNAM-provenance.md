@@ -22,3 +22,5 @@ The maintainer authorized MIT distribution of the independent ParaNAM contributi
 - `GpuAdamSession.h`: host-side session wrapping the existing MIT gpugrad optimizer ([17d51ee](https://github.com/DLC86/ParaNAM-Trainer/commit/17d51ee)).
 
 The GPL ABI, Bolt-derived Eigen Adam path, CPU conditioner MLP, model control and training orchestration stay in PNAM-Engine. The extracted math retains operation order; compile fixed-order arithmetic with FP contraction disabled for reference parity.
+
+The independently implemented `PnamGradientAccumulator.h` combines normalized microbatch gradients before one optimizer update. It contains no Bolt or nam-cpu-trainer source.
