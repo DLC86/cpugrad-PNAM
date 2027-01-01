@@ -24,3 +24,7 @@ The maintainer authorized MIT distribution of the independent ParaNAM contributi
 The GPL ABI, Bolt-derived Eigen Adam path, CPU conditioner MLP, model control and training orchestration stay in PNAM-Engine. The extracted math retains operation order; compile fixed-order arithmetic with FP contraction disabled for reference parity.
 
 The independently implemented `PnamGradientAccumulator.h` combines normalized microbatch gradients before one optimizer update. It contains no Bolt or nam-cpu-trainer source.
+
+The generic EMA and adaptive gradient norm tracking in `PnamTrainingPolicy.h` are an independent implementation of mathematical training strategies discussed by Popstar. No Popstar, Bolt or nam-cpu-trainer source was copied into these primitives.
+
+The optional Vulkan per-window parameter storage and independent gradient reduction are original extensions to the MIT gpugrad convolution and graph primitives. Shared-weight graphs retain their existing specialization.

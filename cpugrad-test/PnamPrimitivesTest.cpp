@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 DLC86 contributors
 // SPDX-License-Identifier: MIT
 #include "PnamAdam.h"
+#include "PnamTrainingPolicy.h"
 #include "PnamWaveformLoss.h"
 #include "PnamBatchMrStft.h"
 #include "TrainingParameterGroup.h"
@@ -11,6 +12,17 @@
 using namespace cpugrad::pnam;
 #define CHECK(x) do { if (!(x)) { std::cerr << "Failed at line " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
 int main() {
+    float shadow=0.f, live=1.f;
+    ema_update(&shadow,&live,1,ema_decay(200),0);
+    CHECK(std::abs(shadow-9.f/11.f)<1e-6);
+    float ga=1.f, gb=2.f;
+    double typical[2]{}; size_t seen[2]{};
+    for(size_t i=0;i<50;++i)CHECK(adaptive_clip({&ga,&gb},{1,1},{0,1},typical,seen,0,false));
+    ga=100.f;gb=2.f;
+    CHECK(adaptive_clip({&ga,&gb},{1,1},{0,1},typical,seen,0,false));
+    CHECK(std::abs(ga-3.f)<1e-5 && gb==2.f && seen[0]==51 && seen[1]==51);
+    ga=std::numeric_limits<float>::quiet_NaN();
+    CHECK(!adaptive_clip({&ga,&gb},{1,1},{0,1},typical,seen,0,false) && seen[1]==51);
     float w[2]{1,-2}, g[2]{3,4}, m[2]{}, v[2]{};
     size_t bad=99;
     CHECK(grad_norm_sq(g,2,&bad)==25 && bad==0);

@@ -17,6 +17,11 @@ public:
             for (size_t j=0;j<values[i].size();++j)
                 values[i][j] += weight*gradients[i][j];
     }
+    std::vector<float*> mutable_pointers() {
+        std::vector<float*> result;
+        for (auto& value:values) result.push_back(value.data());
+        return result;
+    }
     std::vector<const float*> pointers() const {
         std::vector<const float*> result;
         for (const auto& value:values) result.push_back(value.data());

@@ -135,7 +135,7 @@ namespace cpugrad
 			{
 				const auto span = input.template Get<In>();
 
-				return { (uint32_t)In, span.GetOffset(), span.GetWindowStride(), module.GetParameters().offset, DoBias, span.GetFormat() };
+				return { (uint32_t)In, span.GetOffset(), span.GetWindowStride(), module.GetParameters().offset, DoBias, span.GetFormat(), module.GetParameters().windowStride };
 			}
 
 		private:

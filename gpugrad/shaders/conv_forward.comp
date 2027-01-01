@@ -45,6 +45,7 @@ layout(constant_id = 11) const bool VEC_IN = false;		// read the input as vec4s 
 layout(constant_id = 12) const bool VEC_OUT = false;		// read and write [out] rows as vec4s (OUT and their offsets are)
 layout(constant_id = 13) const bool UNIFORM_WEIGHTS = false;	// read the weights from uniform buffers
 
+layout(constant_id = 16) const bool PER_WINDOW = false;
 #include "weights.glsl"
 
 layout(push_constant) uniform Push
@@ -64,6 +65,8 @@ layout(push_constant) uniform Push
 	uint tailOffset;
 	uint tailStride;
 	uint tailCols;		// the tail span's columns: added to from the output's last ones
+	uint weightsStride;
+	uint mixWeightsStride;
 } p;
 
 void main()
@@ -87,7 +90,7 @@ void main()
 				LoadAs(FORMAT(0), p.inOffset + window * p.inStride + ((col + tap * D) * IN + channel)) : 0.0);
 			q = base + cell / 16;
 			const uint c = cell % 16;
-			bTile[cell] = float16_t((q < K * IN && c < OUT) ? LoadWeight(p.weights, q * OUT + c) : 0.0);
+			bTile[cell] = float16_t((q < K * IN && c < OUT) ? LoadWeight((p.weights + (PER_WINDOW ? window * p.weightsStride : 0u)), q * OUT + c) : 0.0);
 		}
 		barrier();
 		coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> a;
@@ -146,7 +149,7 @@ void main()
 			{
 				for (uint o = 0; o < OUT; o += 4)
 				{
-					const vec4 w = LoadMixWeight4(p.mixWeights, i * OUT + o);
+					const vec4 w = LoadMixWeight4((p.mixWeights + (PER_WINDOW ? window * p.mixWeightsStride : 0u)), i * OUT + o);
 
 					sums[o] += w.x * m;
 					sums[o + 1] += w.y * m;
@@ -157,14 +160,14 @@ void main()
 			else
 			{
 				for (uint o = 0; o < OUT; o++)
-					sums[o] += LoadMixWeight(p.mixWeights, i * OUT + o) * m;
+					sums[o] += LoadMixWeight((p.mixWeights + (PER_WINDOW ? window * p.mixWeightsStride : 0u)), i * OUT + o) * m;
 			}
 		}
 
 		if (MIX_BIAS)
 		{
 			for (uint o = 0; o < OUT; o++)
-				sums[o] += LoadMixWeight(p.mixWeights, MIX_IN * OUT + o);
+				sums[o] += LoadMixWeight((p.mixWeights + (PER_WINDOW ? window * p.mixWeightsStride : 0u)), MIX_IN * OUT + o);
 		}
 	}
 
@@ -184,8 +187,8 @@ void main()
 			for (uint k = 0; k < K; ++k)
 			{
 				const uint at = (k * IN + i) * OUT + o;
-				const f16vec2 w = f16vec2(LoadWeight(p.weights, at),
-					o + 1 < OUT ? LoadWeight(p.weights, at + 1) : 0.0);
+				const f16vec2 w = f16vec2(LoadWeight((p.weights + (PER_WINDOW ? window * p.weightsStride : 0u)), at),
+					o + 1 < OUT ? LoadWeight((p.weights + (PER_WINDOW ? window * p.weightsStride : 0u)), at + 1) : 0.0);
 				const float16_t x = float16_t(LoadAs(FORMAT(0), inBase + (t + k * D) * IN + i));
 				if (ACC32) sum32 += vec2(w * x);
 				else sum16 += w * x;
@@ -227,7 +230,7 @@ void main()
 			{
 				for (uint o = 0; o < OUT; o += 4)
 				{
-					const vec4 w = LoadWeight4(p.weights, (k * IN + i) * OUT + o);
+					const vec4 w = LoadWeight4((p.weights + (PER_WINDOW ? window * p.weightsStride : 0u)), (k * IN + i) * OUT + o);
 
 					sums[o] += w.x * x[i];
 					sums[o + 1] += w.y * x[i];
@@ -238,7 +241,7 @@ void main()
 			else
 			{
 				for (uint o = 0; o < OUT; o++)
-					sums[o] += LoadWeight(p.weights, (k * IN + i) * OUT + o) * x[i];
+					sums[o] += LoadWeight((p.weights + (PER_WINDOW ? window * p.weightsStride : 0u)), (k * IN + i) * OUT + o) * x[i];
 			}
 		}
 	}
@@ -251,7 +254,7 @@ void main()
 		{
 			for (uint o = 0; o < OUT; o += 4)
 			{
-				const vec4 b = LoadWeight4(p.weights, K * OUT * IN + o);
+				const vec4 b = LoadWeight4((p.weights + (PER_WINDOW ? window * p.weightsStride : 0u)), K * OUT * IN + o);
 
 				sums[o] += b.x;
 				sums[o + 1] += b.y;
@@ -262,7 +265,7 @@ void main()
 		else
 		{
 			for (uint o = 0; o < OUT; o++)
-				sums[o] += LoadWeight(p.weights, K * OUT * IN + o);
+				sums[o] += LoadWeight((p.weights + (PER_WINDOW ? window * p.weightsStride : 0u)), K * OUT * IN + o);
 		}
 	}
 

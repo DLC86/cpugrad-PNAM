@@ -42,7 +42,7 @@ namespace gpugrad
 			assert(input.GetNumCols() == (output.GetNumCols() + GetReceptiveField()));
 			assert(mixInput.GetNumCols() == output.GetNumCols());
 
-			const ConvMixIn mix = { (uint32_t)MixChannels, mixInput.GetOffset(), mixInput.GetWindowStride(), mixIn.GetParameters().offset, MixBias, mixInput.GetFormat() };
+			const ConvMixIn mix = { (uint32_t)MixChannels, mixInput.GetOffset(), mixInput.GetWindowStride(), mixIn.GetParameters().offset, MixBias, mixInput.GetFormat(), mixIn.GetParameters().windowStride };
 
 			RecordConvForward(input, output, weights, KernelSize, Dilation, DoBias, false, GpuSpan<OutChannels>(), mix);
 		}
@@ -57,7 +57,7 @@ namespace gpugrad
 			assert(mixInput.GetNumCols() == output.GetNumCols());
 			assert(activation != ConvActivation::None);
 
-			const ConvMixIn mix = { (uint32_t)MixChannels, mixInput.GetOffset(), mixInput.GetWindowStride(), mixIn.GetParameters().offset, MixBias, mixInput.GetFormat() };
+			const ConvMixIn mix = { (uint32_t)MixChannels, mixInput.GetOffset(), mixInput.GetWindowStride(), mixIn.GetParameters().offset, MixBias, mixInput.GetFormat(), mixIn.GetParameters().windowStride };
 
 			RecordConvForward(input, output, weights, KernelSize, Dilation, DoBias, false, GpuSpan<OutChannels>(), mix, activation, tailTo);
 		}

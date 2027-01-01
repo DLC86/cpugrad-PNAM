@@ -107,6 +107,7 @@ namespace gpugrad
 		uint32_t weights = 0;
 		bool doBias = false;
 		GpuFormat format = GpuFormat::F32;
+		uint32_t weightsStride = 0;
 	};
 
 	// An activation the convolution kernels can apply themselves (ACTIVATION in conv_forward.comp and
@@ -137,10 +138,10 @@ namespace gpugrad
 		struct
 		{
 			uint32_t inOffset, inStride, outOffset, outStride, numCols, weights, addOffset, addStride, addCols, mixOffset, mixStride, mixWeights,
-				tailOffset, tailStride, tailCols;
+				tailOffset, tailStride, tailCols, weightsStride, mixWeightsStride;
 		} push = { input.GetOffset(), input.GetWindowStride(), output.GetOffset(), output.GetWindowStride(), (uint32_t)output.GetNumCols(), weights.offset,
 			addend.GetOffset(), addend.GetWindowStride(), (uint32_t)addend.GetNumCols(), mix.offset, mix.stride, mix.weights,
-			tailTo.GetOffset(), tailTo.GetWindowStride(), (uint32_t)tailTo.GetNumCols() };
+			tailTo.GetOffset(), tailTo.GetWindowStride(), (uint32_t)tailTo.GetNumCols(), weights.windowStride, mix.weightsStride };
 
 		const bool add = (addend.GetNumCols() > 0);
 		const bool tail = (tailTo.GetNumCols() > 0);
@@ -153,7 +154,7 @@ namespace gpugrad
 
 		GpuTrainingContext* context = output.GetContext();
 
-		const bool uniformWeights = context->BindUniformWeights(weights.offset, ConvNumWeights(InChannels, OutChannels, kernelSize, doBias),
+		const bool uniformWeights = !weights.windowStride && !mix.weightsStride && context->BindUniformWeights(weights.offset, ConvNumWeights(InChannels, OutChannels, kernelSize, doBias),
 			mix.weights, (mix.channels > 0) ? ConvNumWeights((int)mix.channels, OutChannels, 1, mix.doBias) : 0);
 
 		const uint32_t formats = PackFormats({ input.GetFormat(), output.GetFormat(), addend.GetFormat(), mix.format, tailTo.GetFormat() });
@@ -169,6 +170,7 @@ namespace gpugrad
 		const bool usePacked = packed == 2 || (packed == 1 && InChannels == 8);
 		if (usePacked)
 			specialization.push_back(packed == 2);
+		if (weights.windowStride || mix.weightsStride) { specialization.resize(17, 0); specialization[16] = 1; }
 
 		context->DispatchWrites({ context->RangeOf(output), context->RangeOf(tailTo) }, packed == 3 ? "conv_forward_coop" : (usePacked ? "conv_forward_packed" : (formats ? "conv_forward_h16" : "conv_forward")), specialization,
 			push, (packed == 3 ? (output.GetNumCols() + 15) / 16 : NumGroups(output.GetNumCols())), (uint32_t)context->GetNumWindows());
@@ -187,10 +189,10 @@ namespace gpugrad
 
 		struct
 		{
-			uint32_t dOutOffset, dOutStride, dInOffset, dInStride, numOutCols, numInCols, weights, addOffset, addStride, addCols, actOffset, actStride;
+			uint32_t dOutOffset, dOutStride, dInOffset, dInStride, numOutCols, numInCols, weights, addOffset, addStride, addCols, actOffset, actStride, weightsStride;
 		} push = { dOutput.GetOffset(), dOutput.GetWindowStride(), dInput.GetOffset(), dInput.GetWindowStride(),
 			(uint32_t)dOutput.GetNumCols(), (uint32_t)dInput.GetNumCols(), weights.offset, dAddend.GetOffset(), dAddend.GetWindowStride(),
-			(uint32_t)dAddend.GetNumCols(), activationOutput.GetOffset(), activationOutput.GetWindowStride() };
+			(uint32_t)dAddend.GetNumCols(), activationOutput.GetOffset(), activationOutput.GetWindowStride(), weights.windowStride };
 
 		const bool add = (dAddend.GetNumCols() > 0);
 
@@ -202,7 +204,7 @@ namespace gpugrad
 
 		GpuTrainingContext* context = dInput.GetContext();
 
-		const bool uniformWeights = context->BindUniformWeights(weights.offset, ConvNumWeights(InChannels, OutChannels, kernelSize, false));
+		const bool uniformWeights = !weights.windowStride && context->BindUniformWeights(weights.offset, ConvNumWeights(InChannels, OutChannels, kernelSize, false));
 
 		const uint32_t formats = PackFormats({ dOutput.GetFormat(), dInput.GetFormat(), dAddend.GetFormat(), activationOutput.GetFormat() });
 
@@ -217,6 +219,7 @@ namespace gpugrad
 		const bool usePacked = packed == 2 || (packed == 1 && InChannels == 8);
 		if (usePacked)
 			specialization.push_back(packed == 2);
+		if (weights.windowStride) { specialization.resize(13, 0); specialization[12] = 1; }
 
 		context->DispatchWrites({ context->RangeOf(dInput) }, packed == 3 ? "conv_input_grad_coop" : (usePacked ? "conv_input_grad_packed" : (formats ? "conv_input_grad_h16" : "conv_input_grad")), specialization, push,
 			(packed == 3 ? (dInput.GetNumCols() + 15) / 16 : NumGroups(dInput.GetNumCols())), (uint32_t)context->GetNumWindows());

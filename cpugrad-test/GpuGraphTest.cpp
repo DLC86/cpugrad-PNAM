@@ -229,7 +229,7 @@ bool Check(gpugrad::GpuDevice& device, const std::string& name, Args... args)
 	auto cpuModel = std::make_unique<CpuModel>(args...);
 	const Results expected = RunOnCpu(*cpuModel, data);
 
-	bool passed = CheckGpuAdam(*device);
+	bool passed = true;
 
 	for (const bool fuse : { true, false })
 	{
@@ -252,6 +252,39 @@ bool Check(gpugrad::GpuDevice& device, const std::string& name, Args... args)
 	return passed;
 }
 
+bool CheckWindowWeights(gpugrad::GpuDevice& device)
+{
+    constexpr size_t windows=3, frames=32;
+    gpugrad::GpuTrainingContext context(device,windows,2*windows*8,100000,true);
+    gpugrad::GpuDenseT<1,1,true> dense;
+    dense.SetTrainingContext(&context);
+    auto weights=dense.GetParameters(), grads=dense.GetParameterGradients();
+    std::vector<float> x(windows*frames), dy(windows*frames,1.f), y(x.size()), dx(x.size());
+    for(size_t w=0;w<windows;++w){
+        weights.host[w*weights.windowStride]=float(w+1);
+        weights.host[w*weights.windowStride+1]=float(w)*.5f;
+        for(size_t j=0;j<frames;++j)x[w*frames+j]=float(j+w)*.01f;
+    }
+    context.ParametersChanged();context.ZeroGradients();
+    gpugrad::GpuSpan<1> input,output,dOutput,dInput;
+    context.GetBufferArena().GetBuffer(input,frames);context.GetBufferArena().GetBuffer(output,frames);
+    context.GetBufferArena().GetBuffer(dOutput,frames);context.GetBufferArena().GetBuffer(dInput,frames);
+    context.Upload(input,x.data());context.Upload(dOutput,dy.data());
+    context.Begin();dense.Forward(input,output);dense.Backward(input,dOutput,dInput);context.Submit();
+    context.Download(output,y.data());context.Download(dInput,dx.data());context.DownloadParameters();
+    for(size_t w=0;w<windows;++w){
+        float sum=0.f;
+        for(size_t j=0;j<frames;++j){
+            const auto k=w*frames+j;sum+=x[k];
+            if(std::abs(y[k]-(float(w+1)*x[k]+float(w)*.5f))>1e-5f ||
+               std::abs(dx[k]-float(w+1))>1e-5f)return false;
+        }
+        if(std::abs(grads.host[w*grads.windowStride]-sum)>1e-4f ||
+           std::abs(grads.host[w*grads.windowStride+1]-float(frames))>1e-4f)return false;
+    }
+    return true;
+}
+
 int main()
 {
 	std::optional<gpugrad::GpuDevice> device;
@@ -267,7 +300,7 @@ int main()
 		return 0;
 	}
 
-	bool passed = true;
+	bool passed = CheckGpuAdam(*device) && CheckWindowWeights(*device);
 
 	for (const ActivationType activationType : { ActivationType::LeakyReLU, ActivationType::FastTanh })
 	{

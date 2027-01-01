@@ -38,11 +38,12 @@ namespace gpugrad
 		uint32_t offset = 0;
 		float* host = nullptr;
 		size_t count = 0;
+		uint32_t windowStride = 0;
 
 		// count parameters from start
 		GpuParameters Part(size_t start, size_t partCount) const
 		{
-			return { offset + (uint32_t)start, host + start, partCount };
+			return { offset + (uint32_t)start, host + start, partCount, windowStride };
 		}
 	};
 
@@ -167,10 +168,11 @@ namespace gpugrad
 		// All memory is in one storage buffer: parameters first (numParameters floats at most, in all), then the arena.
 		// Offsets are in floats. Parameter blocks start on 4 floats (for kernels that read them as vec4s) or, if it's more,
 		// where the device can bind a uniform buffer, and the arena on 16.
-		GpuTrainingContext(GpuDevice& device, size_t numWindows, size_t numParameters, size_t arenaCapacity) :
+		GpuTrainingContext(GpuDevice& device, size_t numWindows, size_t numParameters, size_t arenaCapacity, bool perWindow = false) :
 			device(device),
 			numWindows(numWindows),
-			parameterAlignment(std::max<size_t>(4, device.GetUniformOffsetAlignment() / sizeof(float))),
+			windowParameters(perWindow),
+			parameterAlignment(perWindow ? 4 : std::max<size_t>(4, device.GetUniformOffsetAlignment() / sizeof(float))),
 			parameterCapacity(ParameterCapacity(numParameters, parameterAlignment)),
 			arena(this, (uint32_t)parameterCapacity, arenaCapacity, numWindows)
 		{
@@ -331,21 +333,29 @@ namespace gpugrad
 
 		// Parameters
 
+		void SetWindowParameters() {
+			if (parameterSize) throw std::runtime_error("Window parameters must be selected before allocating");
+			windowParameters = true;
+		}
+
 		GpuParameters AllocateParameters(size_t count)
 		{
 			parameterSize = (parameterSize + parameterAlignment - 1) & ~(parameterAlignment - 1);
 
-			if ((parameterSize + count) > parameterCapacity)
+			const size_t stride = windowParameters ? ((count + 3) & ~size_t(3)) : 0;
+			const size_t allocated = windowParameters ? stride * numWindows : count;
+			if ((parameterSize + allocated) > parameterCapacity)
 				throw std::runtime_error("GPU parameter memory is full");
 
 			GpuParameters result;
 			result.offset = (uint32_t)parameterSize;
 			result.host = HostMemory() + parameterSize;
 			result.count = count;
+			result.windowStride = uint32_t(stride);
 
-			std::fill_n(result.host, count, 0.0f);
+			std::fill_n(result.host, allocated, 0.0f);
 
-			parameterSize += count;
+			parameterSize += allocated;
 			parametersChanged = true;
 
 			return result;
@@ -391,7 +401,13 @@ namespace gpugrad
 				area.capacity = numFloats;
 			}
 
-			pendingReduces.push_back({ area.offset, (uint32_t)numPartials, (uint32_t)grads.count, grads.offset });
+			if (grads.windowStride) {
+                if (numPartials % numWindows) throw std::runtime_error("Invalid window gradient geometry");
+                const size_t chunks = numPartials / numWindows;
+                for (size_t w = 0; w < numWindows; ++w)
+                    pendingReduces.push_back({ uint32_t(area.offset + w*chunks*grads.count), uint32_t(chunks),
+                        uint32_t(grads.count), uint32_t(grads.offset + w*grads.windowStride) });
+            } else pendingReduces.push_back({ area.offset, (uint32_t)numPartials, (uint32_t)grads.count, grads.offset });
 
 			return area.offset;
 		}
@@ -405,7 +421,8 @@ namespace gpugrad
 		void ZeroGradients()
 		{
 			for (const GradientBlock& block : gradientBlocks)
-				std::fill_n(block.dWeights.host, block.dWeights.count, 0.0f);
+				for (size_t w = 0; w < (block.dWeights.windowStride ? numWindows : 1); ++w)
+					std::fill_n(block.dWeights.host + w*block.dWeights.windowStride, block.dWeights.count, 0.0f);
 
 			parametersChanged = true;
 		}
@@ -730,9 +747,11 @@ namespace gpugrad
 		{
 			for (const auto& block : gradientBlocks)
 			{
-				struct { uint32_t weights, gradients, firstMoment, secondMoment, count, settings;
-					float scale; } push{ 0, block.dWeights.offset, 0, 0, uint32_t(block.dWeights.count), 0, 0.f };
-				Dispatch("adam_update", { 1 }, push, NumGroups(block.dWeights.count), 1);
+                for(size_t w=0;w<(block.dWeights.windowStride?numWindows:1);++w){
+                    struct { uint32_t weights, gradients, firstMoment, secondMoment, count, settings;
+                        float scale; } push{ 0, uint32_t(block.dWeights.offset+w*block.dWeights.windowStride), 0, 0, uint32_t(block.dWeights.count), 0, 0.f };
+                    Dispatch("adam_update", { 1 }, push, NumGroups(block.dWeights.count), 1);
+                }
 			}
 		}
 
@@ -910,7 +929,7 @@ namespace gpugrad
 			kernelTimes.clear();
 		}
 
-		static constexpr uint32_t MaxPushConstants = 16;
+		static constexpr uint32_t MaxPushConstants = 17;
 
 		// With the whole submit's two timestamps, 4096 queries: the most Metal allows in a pool
 		static constexpr uint32_t MaxProfiledDispatches = 4094;
@@ -1140,6 +1159,7 @@ namespace gpugrad
 
 		GpuDevice& device;
 		size_t numWindows;
+		bool windowParameters = false;
 
 		size_t parameterAlignment;	// of each block, in floats (a power of 2)
 		size_t parameterCapacity;
